@@ -923,7 +923,7 @@ test('rollout orders, data-control and loose fit claims go, foreign script leave
   assert.equal(out.answer, 'Data migration, where needed, is an additional one-time fee quoted after scoping.');
   // Source talk is reworded.
   out = await run({ answer: 'Elixir has a bi-directional EHR sync with Kipu in one published case.' });
-  assert.equal(out.answer, 'Elixir has a bi-directional EHR sync with Kipu for one customer.');
+  assert.equal(out.answer, 'Elixir has a bi-directional EHR sync with Kipu for one customer. How Elixir works with your own Kipu setup is confirmed with the Elixir team.');
   out = await run({ answer: 'Migration from a named system is handled in EHR scoping.' });
   assert.equal(out.answer, 'Migration from your current system is handled in EHR scoping.');
   // A bare "Yes." to a fit question goes.
@@ -936,4 +936,26 @@ test('a Spanish answer that cites knowledge and asks nothing ends with the next 
   const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const out = await run({ answer: 'Sí, Elixir tiene un EHR para la salud mental con notas y planes de tratamiento.' }, { messages: [{ role: 'user', content: '¿Elixir tiene un EHR para la salud mental?' }] });
   assert.match(out.answer, /\n\n¿Qué tipo de organización de salud representa\?$/);
+});
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 17, judge A).
+test('a hyphenated small-practice condition is not added twice, scope verdicts go, and the review keeps its AppExchange name', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  let out = await run({ answer: 'A typical EHR go-live is 6 to 10 weeks for a small-practice standard setup.' });
+  assert.equal((out.answer.match(/small[- ]practice/g) ?? []).length, 1);
+  out = await run({ answer: 'A group of 12 therapists is well within scope for the EHR. Elixir supports group notes.' });
+  assert.equal(out.answer, 'Elixir supports group notes.');
+  out = await run({ answer: 'Elixir passed the Salesforce Security Review for the EHR.' });
+  assert.match(out.answer, /^Elixir passed the AppExchange Security Review for the EHR\./);
+});
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 17, judge B).
+test('a window verdict goes, a Kipu sync keeps its own-setup condition once, and clock-in offline keeps the download note', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  let out = await run({ answer: 'A six-month move is within the kind of change window Elixir teams usually scope. Elixir tracks EHR census by program.' });
+  assert.equal(out.answer, 'Elixir tracks EHR census by program. The Elixir team confirms timing during scoping.');
+  out = await run({ answer: 'Elixir has a bi-directional EHR sync with Kipu for one customer.' });
+  assert.equal(out.answer, 'Elixir has a bi-directional EHR sync with Kipu for one customer. How Elixir works with your own Kipu setup is confirmed with the Elixir team.');
+  out = await run({ answer: 'Caregivers can clock in offline with no signal in the EHR app.' });
+  assert.match(out.answer, /downloaded to the device/);
 });
