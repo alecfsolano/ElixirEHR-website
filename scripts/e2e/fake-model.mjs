@@ -20,7 +20,7 @@ export const outcome = {
   content: (content, finish = 'stop') => ({ kind: 'content', content, finish }),
   /** A provider HTTP error. */
   http: (status, body = {}, headers = {}) => ({ kind: 'http', status, body, headers }),
-  /** Never answers: the handler's own 20 s timeout ends the call. */
+  /** Never answers: the handler's own 12 s timeout ends the call. */
   hang: () => ({ kind: 'hang' }),
   /** A dropped connection. */
   network: () => ({ kind: 'network' }),

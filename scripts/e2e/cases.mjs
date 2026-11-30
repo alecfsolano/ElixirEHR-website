@@ -75,7 +75,9 @@ const OUTCOMES = {
   '429-retry-after-120s': { make: () => o.http(429, { error: { message: 'Rate limit reached for model openai/gpt-oss-20b.', code: 'rate_limit_exceeded' } }, { 'retry-after': '120' }), expect: 'error', allowStatuses: [429], noAutoRetry: true },
   '500-both-then-try-again': { make: () => o.http(500, { error: { message: 'Internal server error at upstream node gpu-7', code: 'internal_server_error' } }), expect: 'error', allowStatuses: [503], tryAgain: true },
   '500-then-good': { make: (c) => (c.attempt === 1 ? o.http(500, { error: { message: 'Internal server error' } }) : null), expect: 'answer', recovered: 'http-500' },
-  timeout: { make: (c) => (c.attempt === 1 ? o.hang() : null), expect: 'error', allowStatuses: [503], timeout: 75000, settleTimeout: 40000 },
+  // A hung call is retried once (12 s each): two hangs give the visitor a clear error, one hang is answered by the retry.
+  timeout: { make: () => o.hang(), expect: 'error', allowStatuses: [503], timeout: 75000, settleTimeout: 40000 },
+  'timeout-then-good': { make: (c) => (c.attempt === 1 ? o.hang() : null), expect: 'answer', timeout: 60000, settleTimeout: 40000 },
   'malformed-json-both': { make: () => o.content('{"answer": "Elixir helps clinics with'), expect: 'error', allowStatuses: [503] },
   'malformed-then-plain': { make: (c) => (c.attempt === 1 ? o.content('{"answer": "Elixir helps clinics with') : o.content('ANSWER: Elixir helps clinics run intake and billing in one place.')), expect: 'answer', exact: 'Elixir helps clinics run intake and billing in one place.' },
   'empty-both': { make: () => o.content(''), expect: 'error', allowStatuses: [503] },
