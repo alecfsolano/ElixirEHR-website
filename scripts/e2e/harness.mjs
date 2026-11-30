@@ -28,7 +28,7 @@ export async function runCase(browser, def, { run, distDir, artifactDir, writeTr
   const started = Date.now();
   const trace = (stage, data = {}) => writeTrace({ run, case: def.id, ms: Date.now() - started, stage, ...data });
   let script = def.script ?? (() => null);
-  const env = { ...PROVIDER_ENV[def.provider ?? 'groq'], ...def.env };
+  const env = { ...PROVIDER_ENV[def.provider ?? 'azure'], ...def.env };
   const apiLog = []; const modelLog = [];
   const record = (event) => {
     trace(event.stage, event);

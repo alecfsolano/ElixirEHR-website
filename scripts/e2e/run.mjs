@@ -30,6 +30,12 @@ const distDir = path.join(root, 'dist');
 const workDir = path.join(root, 'work/e2e');
 const args = process.argv.slice(2);
 const option = (name, fallback) => { const index = args.indexOf(`--${name}`); return index >= 0 ? args[index + 1] : fallback; };
+// Every case talks to the real model (fake-model.mjs injects only provider failures); refuse early without its settings.
+{
+  const { missingModelSettings } = await import('./server.mjs');
+  const missing = missingModelSettings();
+  if (missing.length) { console.error(`e2e: real model settings missing from the environment: ${missing.join(', ')}`); process.exit(2); }
+}
 const runs = Number(option('runs', process.env.E2E_RUNS ?? 3));
 const concurrency = Number(option('concurrency', process.env.E2E_CONCURRENCY ?? 6));
 const filter = option('filter', process.env.E2E_FILTER ?? '');

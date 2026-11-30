@@ -19,11 +19,17 @@ const TYPES = {
   '.woff2': 'font/woff2', '.txt': 'text/plain', '.xml': 'application/xml', '.mp4': 'video/mp4', '.webm': 'video/webm', '.pdf': 'application/pdf',
 };
 
-// Model settings for the fake provider. The key values are dummies (the fake never checks them).
+// The real model settings, from the environment of the run (never written to disk or printed):
+// AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT, AZURE_OPENAI_API_KEY and GROQ_API_KEY.
+const real = (name) => String(process.env[name] ?? '').trim();
 export const PROVIDER_ENV = {
-  groq: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: 'e2e-dummy-not-a-key', GROQ_MODEL: 'openai/gpt-oss-20b' },
-  azure: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'azure', AZURE_OPENAI_ENDPOINT: 'https://e2e-fake.openai.azure.com', AZURE_OPENAI_DEPLOYMENT: 'e2e-deployment', AZURE_OPENAI_API_KEY: 'e2e-dummy-not-a-key' },
+  groq: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: real('GROQ_API_KEY'), GROQ_MODEL: 'openai/gpt-oss-20b' },
+  azure: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'azure', AZURE_OPENAI_ENDPOINT: real('AZURE_OPENAI_ENDPOINT'), AZURE_OPENAI_DEPLOYMENT: real('AZURE_OPENAI_DEPLOYMENT'), AZURE_OPENAI_API_KEY: real('AZURE_OPENAI_API_KEY'), AZURE_OPENAI_STRICT_SCHEMA: 'true', AZURE_OPENAI_REASONING_EFFORT: 'low' },
 };
+/** The env names a real-model run needs, missing ones listed so the run can refuse before it starts. */
+export function missingModelSettings() {
+  return ['AZURE_OPENAI_ENDPOINT', 'AZURE_OPENAI_DEPLOYMENT', 'AZURE_OPENAI_API_KEY', 'GROQ_API_KEY'].filter((name) => !real(name));
+}
 
 const REPORTED_HEADERS = /^(retry-after|x-assistant-.*)$/i;
 
@@ -37,7 +43,7 @@ async function isFile(file) {
 export const RELAXED_HUMAN_CHECK = { checkAfter: Number.MAX_SAFE_INTEGER, fastReplyMs: 0 };
 
 export async function startServer({ distDir, env, getScript, record = () => {}, human = RELAXED_HUMAN_CHECK }) {
-  const fetchImpl = createFakeModel({ getScript, record });
+  const fetchImpl = createFakeModel({ getScript, record, realFetch: fetch });
   const handler = createChatHandler({ env, fetchImpl, humanCheck: humanCheckFromEnv(env, human) });
   let apiRequests = 0;
   const root = path.resolve(distDir);

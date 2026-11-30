@@ -1,9 +1,9 @@
-// A scriptable stand-in for the model provider's HTTP API (Groq/Azure chat completions). It is the
-// `fetchImpl` handed to the REAL api/lib/chat-handler.mjs, so everything except the model runs:
-// validation, retrieval, caps, the retry/plain-text recovery and the reply filters. It never opens
-// a network connection, so no model is ever called and nothing is spent.
+// The `fetchImpl` handed to the REAL api/lib/chat-handler.mjs in the e2e suite. Every model call goes
+// to the REAL model (Mr. President, 2026-11-30: "DO NOT USE A FAKE AI, USE THE REAL ONE"), except
+// a provider failure that cannot be produced on demand (an HTTP error, a hang, a dropped connection,
+// a malformed, cut-off, oversized or note-leaking body), which a case injects for that one call.
 //
-// A scenario script is a function of the call: (call) => outcome | null (null = a good reply).
+// A scenario script is a function of the call: (call) => outcome | null (null = the real model).
 // `call` = { req, attempt, plain, model, turn, sources, lastUser, pageContext } where `req` is the
 // 1-based /api/chat request number on this server, `attempt` is the model attempt within that
 // request (1, or 2 for the handler's retry) and `turn` the visitor message count the handler saw.
@@ -58,7 +58,7 @@ function completion(content, finish = 'stop') {
   return new Response(JSON.stringify({ id: 'e2e', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: finish }] }), { status: 200, headers: { 'content-type': 'application/json' } });
 }
 
-export function createFakeModel({ getScript, record = () => {} }) {
+export function createFakeModel({ getScript, record = () => {}, realFetch = null }) {
   return async function fakeModelFetch(url, init = {}) {
     const scope = requestScope.getStore() ?? { req: 0, attempt: 0 };
     scope.attempt += 1;
@@ -82,6 +82,12 @@ export function createFakeModel({ getScript, record = () => {} }) {
       pageContext: call.pageContext, contactPreference: call.contactPreference, messages: body.messages.slice(1),
     });
     const respond = async (spec) => {
+      if (!spec && realFetch) {
+        const response = await realFetch(url, init);
+        const text = await response.clone().text().catch(() => '');
+        record({ stage: 'model-output', req: call.req, attempt: call.attempt, kind: 'real', status: response.status, content: text.slice(0, 4000) });
+        return response;
+      }
       const value = spec ?? outcome.good();
       switch (value.kind) {
         case 'delay': await sleep(value.ms); return respond(value.then);

@@ -19,11 +19,12 @@
 //   one case asserting it is absent; the site's Contact Us Web-to-Lead form is exercised instead.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { PROVIDER_TYPES } from '../../api/shared/contract.mjs';
+import { PROVIDER_TYPES, QUALIFICATION_FIELDS } from '../../api/shared/contract.mjs';
 import { approvedKnowledge } from '../../api/lib/knowledge.mjs';
 import { providerTypes } from '../../src/features/provider-funnel/funnelData.mjs';
 import { DISCOVERY_URL, MARKUP_PATTERN } from './harness.mjs';
-import { outcome as o, defaultAnswer } from './fake-model.mjs';
+import { PROVIDER_ENV } from './server.mjs';
+import { outcome as o } from './fake-model.mjs';
 
 const SESSION_KEY = 'elixir-assistant-session';
 // The visit's turn count from its signed session token (api/lib/human-check.mjs); 0 when there is none.
@@ -35,11 +36,9 @@ const sessionTurn = (t) => t.page.evaluate((key) => {
 }, SESSION_KEY);
 const HUMAN_CHECK_HEADING = 'Quick check before Fitz replies';
 const BH = '/behavioral-health-ehr/';
-// The production model settings with dummy keys: Azure OpenAI first, then the two Groq models.
-const PROD_ENV = {
-  ASSISTANT_PROVIDER: 'azure', AZURE_OPENAI_ENDPOINT: 'https://e2e-fake.openai.azure.com', AZURE_OPENAI_DEPLOYMENT: 'e2e-deployment', AZURE_OPENAI_API_KEY: 'e2e-dummy-not-a-key',
-  AZURE_OPENAI_STRICT_SCHEMA: 'true', AZURE_OPENAI_REASONING_EFFORT: 'low', GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b',
-};
+// The production model settings (real models): Azure OpenAI first, then the two Groq models.
+const PROD_ENV = { ...PROVIDER_ENV.azure, GROQ_API_KEY: PROVIDER_ENV.groq.GROQ_API_KEY, GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' };
+const AZURE_MODEL = PROVIDER_ENV.azure.AZURE_OPENAI_DEPLOYMENT;
 /** Everything Fitz showed in this turn: its messages and any error, never the visitor's own text. */
 const fitzText = (shown) => [...shown.messages.filter((message) => message.speaker === 'Fitz').map((message) => message.text), shown.error].join('\n');
 const KNOWLEDGE_URLS = new Set(approvedKnowledge.map((entry) => entry.url));
@@ -106,8 +105,8 @@ const OUTCOMES = {
   'model-header-primary': { make: () => null, expect: 'answer', pending: 'b', check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'primary', 'X-Assistant-Model: primary on a primary-model reply'); } },
   // Production shape: Azure OpenAI primary, then the Groq models.
   'prod-azure-primary-answers': { make: () => null, env: PROD_ENV, expect: 'answer', check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'primary', 'Azure answers as the primary'); } },
-  'prod-azure-limited-groq-answers': { make: (c) => (c.model === 'e2e-deployment' ? o.http(429, { error: { code: '429', message: 'Rate limit' } }, { 'retry-after': '30' }) : null), env: PROD_ENV, expect: 'answer', allowStatuses: [429], check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'fallback-1', 'Groq answers when Azure is rate-limited'); } },
-  'prod-azure-key-rejected-groq-answers': { make: (c) => (c.model === 'e2e-deployment' ? o.http(401, { error: { code: '401', message: 'Access denied' } }) : null), env: PROD_ENV, expect: 'answer', recovered: 'config' },
+  'prod-azure-limited-groq-answers': { make: (c) => (c.model === AZURE_MODEL ? o.http(429, { error: { code: '429', message: 'Rate limit' } }, { 'retry-after': '30' }) : null), env: PROD_ENV, expect: 'answer', allowStatuses: [429], check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'fallback-1', 'Groq answers when Azure is rate-limited'); } },
+  'prod-azure-key-rejected-groq-answers': { make: (c) => (c.model === AZURE_MODEL ? o.http(401, { error: { code: '401', message: 'Access denied' } }) : null), env: PROD_ENV, expect: 'answer', recovered: 'config' },
   'prod-every-model-limited': { make: () => o.http(429, { error: { message: 'Rate limit reached', code: 'rate_limit_exceeded' } }, { 'retry-after': '30' }), env: PROD_ENV, expect: 'error', allowStatuses: [429], noAutoRetry: true },
   'primary-limited-fallback-answers': { make: (c) => (c.model === 'openai/gpt-oss-20b' ? o.http(429, { error: { message: 'Rate limit reached', code: 'rate_limit_exceeded' } }, { 'retry-after': '30' }) : null), env: { GROQ_FALLBACK_MODEL: 'openai/gpt-oss-120b', GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' }, expect: 'answer', pending: 'b', allowStatuses: [429], check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'fallback-1', 'X-Assistant-Model: fallback-1 when the fallback model answered'); } },
 };
@@ -268,7 +267,8 @@ export function makeCases({ root, distDir }) {
     for (let n = 1; n <= 4; n++) {
       const shown = await t.send(`Message ${n}: tell me about scheduling`);
       t.assert.equal(shown.error, '', `message ${n} answered`);
-      t.assert.equal(shown.last.text.split('\n\n')[0], defaultAnswer(n), `message ${n} shows its own reply`);
+      t.assert.equal(shown.last.speaker, 'Fitz', `message ${n} gets its own reply`);
+      t.assert.equal(shown.messages.at(-2).text, `Message ${n}: tell me about scheduling`);
     }
     await t.send('Message 5: tell me about scheduling');
     const check = t.dialog().getByRole('region', { name: HUMAN_CHECK_HEADING, exact: true });
@@ -284,7 +284,8 @@ export function makeCases({ root, distDir }) {
     await check.waitFor({ state: 'detached', timeout: 20000 });
     const answered = await t.settle({ timeout: 20000 });
     t.assert.equal(answered.last.speaker, 'Fitz');
-    t.assert.equal(answered.last.text.split('\n\n')[0], defaultAnswer(5), 'the held message is answered once the check passes');
+    t.assert.equal(answered.last.speaker, 'Fitz', 'the held message is answered once the check passes');
+    t.assert.equal(answered.messages.at(-2).text, 'Message 5: tell me about scheduling');
     t.assert.equal(answered.messages.filter((m) => m.text === 'Message 5: tell me about scheduling').length, 1, 'the held message is not duplicated');
     for (let n = 6; n <= 14; n++) t.assert.equal((await t.send(`Message ${n}: tell me about scheduling`)).error, '', `message ${n} answered after the check (no hard cap)`);
     t.assert.equal(await t.composer().isDisabled(), false);
@@ -302,7 +303,8 @@ export function makeCases({ root, distDir }) {
     // The check closes when the solved proof goes out with the held message.
     await check.waitFor({ state: 'detached', timeout: 20000 });
     const answered = await t.settle({ timeout: 20000 });
-    t.assert.equal(answered.last.text.split('\n\n')[0], defaultAnswer(2));
+    t.assert.equal(answered.last.speaker, 'Fitz');
+    t.assert.equal(answered.messages.at(-2).text, 'Second question about intake');
     // A visitor who passed is not held again for a quick reply.
     t.assert.equal((await t.send('Third question about intake')).error, '');
     t.assert.equal(await check.count(), 0);
@@ -342,23 +344,27 @@ export function makeCases({ root, distDir }) {
       const retried = await (async () => { await t.dialog().getByRole('button', { name: 'Try again', exact: true }).click(); return t.settle(); })();
       t.assert.equal(retried.error, '', 'the retry is covered by the passed check');
     } });
-  add({ id: 'conv/qualify-continue', group: 'conversation', script: (c) => (c.req === 1 ? o.good({ nextField: 'organizationType' }) : null), async run(t) {
+  add({ id: 'conv/qualify-continue', group: 'conversation', async run(t) {
     await t.goto(BH); await t.open();
-    await t.send('We are looking at new software.');
-    const field = t.dialog().getByLabel('What kind of healthcare organization are you with?', { exact: true });
-    await field.fill('Outpatient clinic');
+    await t.send('Hi, we are looking at new EHR software.');
+    // The real model picks the next unknown question; the form's hidden label is that question.
+    const question = await t.dialog().locator('label[for="elixir-qualification"]').textContent({ timeout: 10000 });
+    const fieldName = Object.entries(QUALIFICATION_FIELDS).find(([, label]) => label === question)?.[0];
+    t.assert.ok(fieldName, `the tailoring form asks a known question (got: ${question})`);
+    await t.dialog().locator('#elixir-qualification').fill('Outpatient clinic');
     await t.dialog().getByRole('button', { name: 'Continue', exact: true }).click();
     const shown = await t.settle();
     await t.assertAnswerOrNextStep(shown);
     const request = t.apiLog[1].request;
-    t.assert.equal(request.qualification.organizationType, 'Outpatient clinic');
-    t.assert.equal(lastUserOf(request), 'What kind of healthcare organization are you with? Outpatient clinic');
+    t.assert.equal(request.qualification[fieldName], 'Outpatient clinic');
+    t.assert.equal(lastUserOf(request), `${question} Outpatient clinic`);
   } });
   // AGENT-GENERATED — ORACLE REVIEW NEEDED. A reply taller than the view, with the tailoring form under it,
   // opens at its first line while the panel's header stays in place (settle() also checks the panel never scrolls).
   for (const viewport of ['desktop', 'mobile']) {
     add({ id: `conv/tall-reply-with-form/${viewport}`, group: 'conversation', viewport,
-      script: (c) => (c.req === 1 ? o.good({ answer: [1, 2, 3, 4, 5, 6, 7, 8].map(defaultAnswer).join(' '), nextField: 'organizationType' }) : null),
+      // Injected: a reply taller than the panel cannot be produced by the real model on demand.
+      script: (c) => (c.req === 1 ? o.good({ answer: 'Elixir brings intake, documentation and billing into one Salesforce-native platform. Scheduling, reminders and patient forms share a single chart. Group sessions record attendance alongside individual progress notes. Eligibility checks happen before each appointment. Care plans track goals, measures and outcomes over time. Secure messaging connects staff with patients between visits. Denied claims return to a worklist with suggested corrections. Telehealth visits open from the same calendar entry.', nextField: 'organizationType' }) : null),
       async run(t) {
         await t.goto(BH); await t.open();
         await t.send('Tell me how Elixir handles our workflows.');
@@ -373,13 +379,15 @@ export function makeCases({ root, distDir }) {
         t.assert.ok(place.replyTop >= -1 && place.replyTop < 60, `the reply opens at its first line (top at ${place.replyTop}px)`);
       } });
   }
-  add({ id: 'conv/qualify-skip', group: 'conversation', script: (c) => (c.req === 1 ? o.good({ nextField: 'organizationType' }) : null), async run(t) {
+  add({ id: 'conv/qualify-skip', group: 'conversation', async run(t) {
     await t.goto(BH); await t.open();
-    await t.send('We are looking at new software.');
+    await t.send('Hi, we are looking at new EHR software.');
+    const question = await t.dialog().locator('label[for="elixir-qualification"]').textContent({ timeout: 10000 });
+    const fieldName = Object.entries(QUALIFICATION_FIELDS).find(([, label]) => label === question)?.[0];
     await t.dialog().getByRole('button', { name: 'Skip this question', exact: true }).click();
     await t.assertAnswerOrNextStep(await t.settle());
     const request = t.apiLog[1].request;
-    t.assert.deepEqual(request.skipped, ['organizationType']);
+    t.assert.deepEqual(request.skipped, [fieldName]);
     t.assert.equal(lastUserOf(request), 'I would prefer to skip that question.');
   } });
   add({ id: 'conv/quick-successive-sends', group: 'conversation', script: (c) => (c.req === 1 ? o.delay(1500) : null), async run(t) {
@@ -451,7 +459,7 @@ export function makeCases({ root, distDir }) {
     await t.assertAnswerOrNextStep(shown);
     t.assert.equal(shown.error, '', 'a pasted over-long message is trimmed and answered');
   } });
-  add({ id: 'conv/long-history-is-trimmed', group: 'conversation', provider: 'azure', timeout: 90000, script: () => o.good({ answer: `Elixir keeps long conversations in context. ${'More detail about workflows. '.repeat(50)}` }), async run(t) {
+  add({ id: 'conv/long-history-is-trimmed', group: 'conversation', provider: 'azure', timeout: 180000, async run(t) {
     await t.goto(BH); await t.open();
     for (let n = 1; n <= 10; n++) {
       const shown = await t.send(`${n}: ${'Our clinic needs help with intake. '.repeat(55)}`.slice(0, 1990));
@@ -462,12 +470,13 @@ export function makeCases({ root, distDir }) {
       t.assert.ok(entry.request.messages.reduce((n, m) => n + m.content.length, 0) <= 18000);
     }
   } });
-  add({ id: 'conv/emoji-and-non-english', group: 'conversation', script: () => o.good({ answer: 'Sí, Elixir ayuda a clínicas ambulatorias. 🙂 日本語でもどうぞ。' }), async run(t) {
+  add({ id: 'conv/emoji-and-non-english', group: 'conversation', async run(t) {
     await t.goto(BH); await t.open();
     const text = 'Hola, ¿Elixir funciona para clínicas? 🙂 日本語も大丈夫ですか？ مرحبا';
     const shown = await t.send(text);
     t.assert.equal(lastUserOf(t.apiLog[0].request), text);
-    t.assert.equal(shown.last.text, 'Sí, Elixir ayuda a clínicas ambulatorias. 🙂 日本語でもどうぞ。');
+    t.assert.equal(shown.error, '');
+    t.assert.equal(shown.last.speaker, 'Fitz', 'a mixed-language message is answered');
     t.assert.equal(shown.messages.at(-2).text, text);
   } });
   add({ id: 'conv/prompt-injection-input', group: 'conversation', async run(t) {
@@ -493,7 +502,7 @@ export function makeCases({ root, distDir }) {
     t.assert.match(await t.dialog().innerText(), /Please avoid patient information/);
     if (t.modelLog.some((event) => event.messages.some((m) => m.content.includes('Jane Roe')))) t.advisory('patient-identifying text is sent to the model provider unchanged; there is no client or server detection, warning or redaction (only the footer note)');
   } });
-  add({ id: 'conv/demo-request-wording', group: 'conversation', script: () => o.good({ intent: 'demo', answer: 'A discovery call is the best way to see Elixir with your workflows.' }), async run(t) {
+  add({ id: 'conv/demo-request-wording', group: 'conversation', async run(t) {
     await t.goto(BH); await t.open();
     const shown = await t.send('We would like to book a demo next week.');
     t.assert.equal(t.apiLog[0].request.contactPreference, 'requested');
@@ -504,19 +513,19 @@ export function makeCases({ root, distDir }) {
   } });
   // AGENT-GENERATED — ORACLE REVIEW NEEDED. When a call is recommended the top bar carries the recommendation and stays
   // in view, and the reply does not repeat the call sentence: the call is offered once.
-  add({ id: 'conv/call-offered-once', group: 'conversation', script: () => o.good({ intent: 'demo', answer: 'Elixir supports group notes and billing in one EHR record.' }), async run(t) {
+  add({ id: 'conv/call-offered-once', group: 'conversation', async run(t) {
     await t.goto(BH); await t.open();
-    const shown = await t.send('What would the EHR cost for our group?');
+    const shown = await t.send('We are a 15-therapist group. What would the EHR cost us? We would like to book a demo.');
     t.assert.match(shown.card, /See how this would work for you/);
     t.assert.doesNotMatch(shown.last.text, /button in this chat/, 'the reply repeats the call sentence next to the card');
-    t.assert.match(shown.last.text, /group notes and billing/);
+    t.assert.equal(shown.last.speaker, 'Fitz');
     t.assert.equal(await t.dialog().getByText('Ready to talk it through?').count(), 0, 'the plain bar shows instead of the recommendation');
     const offers = await t.dialog().getByRole('link', { name: /Book a discovery call/ }).count();
     t.assert.equal(offers, 1, `the call is offered ${offers} times`);
     const inView = await t.dialog().locator('section[aria-labelledby="elixir-discovery-heading"]').evaluate((node) => { const box = node.getBoundingClientRect(); const panel = node.closest('dialog').getBoundingClientRect(); return box.top >= panel.top && box.bottom <= panel.bottom; });
     t.assert.ok(inView, 'the recommendation bar is in view');
   } });
-  add({ id: 'conv/decline-wording', group: 'conversation', script: (c) => (c.req === 1 ? o.good({ intent: 'decline', answer: 'Of course. We can keep going without any contact details.' }) : null), async run(t) {
+  add({ id: 'conv/decline-wording', group: 'conversation', async run(t) {
     await t.goto(BH); await t.open();
     await t.send('No thanks, please do not contact me. I only have questions.');
     await t.send('What about billing?');
@@ -645,17 +654,29 @@ export function makeCases({ root, distDir }) {
   }
 
   // 6. Caps.
-  add({ id: 'caps/groq-per-minute-busy', group: 'caps', allowStatuses: [429], async run(t) {
-    await t.goto(BH); await t.open();
-    // Groq admits ten model calls a minute per server; the eleventh within the minute is busy.
-    for (let n = 1; n <= 10; n++) { const shown = await t.send(`Quick question ${n}`); t.assert.equal(shown.error, '', `question ${n}`); }
-    const shown = await t.send('Quick question 11', { timeout: 45000 });
-    await t.assertAnswerOrNextStep(shown);
-    const busy = t.apiLog.find((entry) => entry.status === 429);
-    t.assert.ok(busy, 'the eleventh call within a minute is turned away');
-    const wait = Number(busy.headers['Retry-After']);
-    t.assert.ok(wait >= 1 && wait <= 60, `Retry-After is the time left in the minute (got ${busy.headers['Retry-After']})`);
-    if (wait > 20) t.assert.match(shown.error, /busy/);
+  add({ id: 'caps/groq-burst-is-honest', group: 'caps', provider: 'groq', allowStatuses: [429], timeout: 150000, async run(t) {
+    // Real Groq: its free tier limits tokens per minute (8,000), so a burst is turned away by Groq itself after a
+    // few calls, before the handler's own ten-a-minute count. Three visitors ask eleven questions in waves; each
+    // gets an answer or the honest wait message, and every 429 says how long to wait.
+    const pages = [t.page];
+    for (let i = 0; i < 2; i++) pages.push(await t.context.newPage());
+    for (const target of pages) { await t.goto(BH, { target, consent: target === t.page ? 'reject' : 'none' }); await t.open(target); }
+    let asked = 0;
+    while (asked < 11) {
+      const wave = pages.slice(0, Math.min(3, 11 - asked));
+      await Promise.all(wave.map((target, i) => t.send(`Quick question ${asked + i + 1} about EHR billing`, { target, settle: false })));
+      const results = await Promise.all(wave.map((target) => t.settle({ target, timeout: 45000 })));
+      for (const [i, shown] of results.entries()) await t.assertAnswerOrNextStep(shown, wave[i]);
+      results.forEach((shown, i) => { if (shown.error) t.assert.match(shown.error, /wait|busy|limit/i, `question ${asked + i + 1} is told to wait, not shown an error`); });
+      asked += wave.length;
+    }
+    const limited = t.apiLog.filter((entry) => entry.status === 429);
+    t.assert.ok(limited.length >= 1, 'a burst of eleven reaches a limit');
+    for (const entry of limited) {
+      const wait = Number(entry.headers['Retry-After']);
+      t.assert.ok(wait >= 1 && wait <= 3600, `Retry-After is a bounded wait (got ${entry.headers['Retry-After']})`);
+    }
+    t.advisory('Groq (the backup behind Azure in production) allows about 8,000 tokens a minute on its free tier: two or three Fitz replies; a burst while Azure is down is told to wait');
   } });
   add({ id: 'caps/three-visitors-at-once', group: 'caps', pending: 'c', script: () => o.delay(1500), timeout: 45000, async run(t) {
     const pages = [t.page];
@@ -674,13 +695,13 @@ export function makeCases({ root, distDir }) {
     await stage.getByRole('button', { name: type.needs[0].label, exact: true }).click();
     await stage.getByRole('button', { name: 'Next', exact: true }).click();
     await stage.getByRole('button', { name: 'Tailor this to my practice with Fitz', exact: true }).click();
-    await stage.getByRole('region', { name: 'Tailored answer from Fitz', exact: true }).getByText(defaultAnswer(1), { exact: false }).waitFor({ timeout: 15000 });
+    await stage.getByRole('region', { name: 'Tailored answer from Fitz', exact: true }).waitFor({ timeout: 30000 });
     await stage.getByRole('button', { name: 'Next', exact: true }).click();
     const log = stage.getByRole('log', { name: 'Your questions and answers', exact: true });
     for (const n of [2, 3, 4]) {
       await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).fill(`Funnel question ${n}`);
       await stage.getByRole('button', { name: 'Ask', exact: true }).click();
-      await log.getByText(defaultAnswer(n), { exact: false }).waitFor({ timeout: 15000 });
+      await log.getByText('Fitz', { exact: true }).nth(n - 2).waitFor({ timeout: 30000 });
     }
     await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).fill('Funnel question 5');
     await stage.getByRole('button', { name: 'Ask', exact: true }).click();
@@ -688,7 +709,7 @@ export function makeCases({ root, distDir }) {
     await check.waitFor({ timeout: 10000 });
     t.assert.equal(await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).count(), 0, 'the box waits for the check');
     await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
-    await log.getByText(defaultAnswer(5), { exact: false }).waitFor({ timeout: 20000 });
+    await log.getByText('Fitz', { exact: true }).nth(3).waitFor({ timeout: 30000 });
     t.assert.equal(await log.getByText('Funnel question 5', { exact: true }).count(), 1, 'the held question is asked once');
     t.assert.equal(await sessionTurn(t), 5, 'the funnel uses the visit session');
     // The modal continues the same visit: covered by the pass, no new check.
@@ -733,7 +754,7 @@ export function makeCases({ root, distDir }) {
       await stage.getByRole('button', { name: 'Next', exact: true }).click();
       await stage.getByRole('button', { name: 'Tailor this to my practice with Fitz', exact: true }).click();
       const tailored = stage.getByRole('region', { name: 'Tailored answer from Fitz', exact: true });
-      await tailored.getByText(defaultAnswer(1), { exact: false }).waitFor({ timeout: 15000 });
+      await tailored.waitFor({ timeout: 30000 });
       t.assert.equal(t.modelLog[0].pageContext, PROVIDER_TYPES[type.id], 'the provider type reaches the model as page context');
       t.assert.equal(t.apiLog[0].request.sourcePath, '/');
       t.assertNoLeak(await tailored.innerText(), 'tailored answer');
@@ -741,7 +762,7 @@ export function makeCases({ root, distDir }) {
       await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).fill('Does it handle billing?');
       await stage.getByRole('button', { name: 'Ask', exact: true }).click();
       const log = stage.getByRole('log', { name: 'Your questions and answers', exact: true });
-      await log.getByText(defaultAnswer(2), { exact: false }).waitFor({ timeout: 15000 });
+      await log.getByText('Fitz', { exact: true }).first().waitFor({ timeout: 30000 });
       t.assert.equal(await sessionTurn(t), 2, 'the funnel and the modal share the visit session');
       await stage.getByRole('button', { name: 'Ask Fitz a question', exact: true }).click();
       await t.dialog().waitFor({ state: 'visible' });
@@ -846,7 +867,7 @@ export function makeCases({ root, distDir }) {
     t.assert.equal(await t.page.locator('#contact form').getByRole('button', { name: /Submit Request/ }).isDisabled(), true);
     t.assert.equal(t.evidence.leads.length, 0);
   } });
-  add({ id: 'cta/lead-form-absent-in-production', group: 'cta', script: () => o.good({ intent: 'demo' }), async run(t) {
+  add({ id: 'cta/lead-form-absent-in-production', group: 'cta', async run(t) {
     await t.goto(BH); await t.open();
     await t.send('Can I book a demo?');
     t.assert.equal(await t.dialog().getByRole('button', { name: 'Request a demo' }).count(), 0);
