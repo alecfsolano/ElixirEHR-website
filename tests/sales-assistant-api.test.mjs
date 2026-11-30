@@ -835,7 +835,8 @@ test('reworded verdicts, fit and benefit endings go, limits are judged after the
   out = await run({ answer: 'Elixir runs EVV for home care agencies in the EHR. With about 300 caregivers, the team can scope licensing per credentialed provider.' }, ask('We are a home care agency with about 300 caregivers and need EVV in the EHR.'));
   assert.equal(out.answer, 'Elixir runs EVV for home care agencies in the EHR.');
   out = await run({ answer: 'Elixir routes CYBHI claims from the EHR note. Start with one workflow that ties each note to the claim fields.' }, ask('We have not submitted any CYBHI claims from our EHR yet. Where do we start?'));
-  assert.equal(out.answer, 'Elixir routes CYBHI claims from the EHR note.');
+  // Round 24: once a start step is dropped, the team confirms where to begin.
+  assert.equal(out.answer, 'Elixir routes CYBHI claims from the EHR note. Where to begin for your organization is confirmed with the Elixir team.');
   out = await run({ answer: 'Yes. Elixir keeps claims and denial work in the same EHR record.' }, ask('Can Elixir help with our EHR billing denials this quarter?'));
   assert.equal(out.answer, 'Elixir keeps claims and denial work in the same EHR record.');
 });
@@ -1171,4 +1172,40 @@ test('round 23: one booking sentence, start questions without a start step defer
   // Caregivers syncing "when signal returns" keep the download note.
   out = await run({ answer: 'Caregivers keep documenting EHR visits and the data syncs when signal returns.', citationIds: ['caregiver-app'] });
   assert.match(out.answer, /downloaded to the device/);
+});
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 24, judges A and B: expectations written from their findings).
+test('round 24: the call sentence keeps a sentence leaning on it, more fit wording goes, start answers always defer, CYBHI checks use the routing fact, invented reasoning clauses go', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const ask = (content) => ({ messages: [{ role: 'user', content }] });
+  const first = (out) => out.answer.split('\n\n')[0];
+  const CALL = 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat.';
+  // A sentence leaning on the call sentence keeps its place after it.
+  let out = await run({ answer: `${CALL} It opens the EHR contact page where you can request a demo.` }, ask('How do I book an EHR demo?'));
+  assert.ok(first(out).startsWith(CALL), first(out));
+  // Fit wording.
+  out = await run({ answer: 'Elixir schedules PHQ-9 screening in the EHR chart. It also works well when you need shared care plans.' }, ask('Is the Elixir EHR a good fit for outpatient mental health?'));
+  assert.doesNotMatch(out.answer, /works well/);
+  out = await run({ answer: 'That sounds like a good EVV and billing fit. Elixir connects EVV visits to the EHR care record.' });
+  assert.equal(first(out), 'Elixir connects EVV visits to the EHR care record.');
+  out = await run({ answer: 'Elixir fits residential substance use treatment. Elixir tracks EHR census by program and site.' });
+  assert.equal(first(out), 'Elixir tracks EHR census by program and site.');
+  out = await run({ answer: 'A county office of education fits Elixir’s school-based EHR billing, including CYBHI routing.' });
+  assert.match(first(out), /^Elixir supports school-based EHR billing, including CYBHI routing\./);
+  // A start question always defers once a start step is dropped, and "then" no longer dangles.
+  out = await run({ answer: 'Start with the EHR claim path for CYBHI. Elixir then routes each completed EHR note to the right billing track.' }, ask('Where do we start with the Elixir EHR?'));
+  assert.match(out.answer, /Where to begin for your organization is confirmed with the Elixir team\./);
+  assert.doesNotMatch(out.answer, /Elixir then/);
+  // CYBHI: DHCS requirements listed as Elixir checks become the routing fact.
+  out = await run({ answer: 'Elixir routes the EHR note and checks consent, provider credential, procedure code, payer format, and filing window.' });
+  assert.doesNotMatch(out.answer, /payer format|procedure code/);
+  assert.match(out.answer, /LEA BOP or the CYBHI fee schedule by IEP\/IFSP status/);
+  // Invented reasons, results and named-system migration claims go.
+  out = await run({ answer: 'Salesforce licensing is confirmed with the Elixir team for your EHR, since it depends on how you want Elixir deployed.' });
+  assert.doesNotMatch(out.answer, /depends on/);
+  out = await run({ answer: 'Elixir keeps EHR billing tied to the student record instead of rework at submission.' });
+  assert.equal(first(out), 'Elixir keeps EHR billing tied to the student record.');
+  out = await run({ answer: 'Elixir can handle migration from Kipu into the EHR. Elixir assigns an EHR implementation lead.' }, ask('Can you migrate our EHR data from Kipu?'));
+  assert.doesNotMatch(out.answer, /can handle migration/);
+  assert.match(out.answer, /Migration from your current system is confirmed with the Elixir team/);
 });
