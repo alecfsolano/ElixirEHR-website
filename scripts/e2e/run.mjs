@@ -35,6 +35,9 @@ const option = (name, fallback) => { const index = args.indexOf(`--${name}`); re
   const { missingModelSettings } = await import('./server.mjs');
   const missing = missingModelSettings();
   if (missing.length) { console.error(`e2e: real model settings missing from the environment: ${missing.join(', ')}`); process.exit(2); }
+  const { assertSpendAllowsRun } = await import('../spend-meter.mjs');
+  try { const spend = await assertSpendAllowsRun(); console.log(`e2e: test spend so far $${spend.spentUsd} (stop at $${spend.stopUsd}, kill at $${spend.killUsd})`); }
+  catch (error) { console.error(`e2e: ${error.message}`); process.exit(3); }
 }
 const runs = Number(option('runs', process.env.E2E_RUNS ?? 3));
 const concurrency = Number(option('concurrency', process.env.E2E_CONCURRENCY ?? 6));

@@ -11,6 +11,7 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createChatHandler, humanCheckFromEnv } from '../../api/lib/chat-handler.mjs';
 import { createFakeModel, requestScope } from './fake-model.mjs';
+import { meteredFetch, testAzureEnv } from '../spend-meter.mjs';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -19,16 +20,16 @@ const TYPES = {
   '.woff2': 'font/woff2', '.txt': 'text/plain', '.xml': 'application/xml', '.mp4': 'video/mp4', '.webm': 'video/webm', '.pdf': 'application/pdf',
 };
 
-// The real model settings, from the environment of the run (never written to disk or printed):
-// AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_DEPLOYMENT, AZURE_OPENAI_API_KEY and GROQ_API_KEY.
+// The real models. Azure goes through the spend proxy (scripts/spend-meter.mjs: $10 stop, $15 kill switch);
+// the run's environment carries FITZ_SPEND_PROXY, FITZ_SPEND_TOKEN and GROQ_API_KEY (never written or printed).
 const real = (name) => String(process.env[name] ?? '').trim();
 export const PROVIDER_ENV = {
   groq: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: real('GROQ_API_KEY'), GROQ_MODEL: 'openai/gpt-oss-20b' },
-  azure: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'azure', AZURE_OPENAI_ENDPOINT: real('AZURE_OPENAI_ENDPOINT'), AZURE_OPENAI_DEPLOYMENT: real('AZURE_OPENAI_DEPLOYMENT'), AZURE_OPENAI_API_KEY: real('AZURE_OPENAI_API_KEY'), AZURE_OPENAI_STRICT_SCHEMA: 'true', AZURE_OPENAI_REASONING_EFFORT: 'low' },
+  azure: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'azure', ...testAzureEnv() },
 };
 /** The env names a real-model run needs, missing ones listed so the run can refuse before it starts. */
 export function missingModelSettings() {
-  return ['AZURE_OPENAI_ENDPOINT', 'AZURE_OPENAI_DEPLOYMENT', 'AZURE_OPENAI_API_KEY', 'GROQ_API_KEY'].filter((name) => !real(name));
+  return ['FITZ_SPEND_PROXY', 'FITZ_SPEND_TOKEN', 'GROQ_API_KEY'].filter((name) => !real(name));
 }
 
 const REPORTED_HEADERS = /^(retry-after|x-assistant-.*)$/i;
@@ -43,7 +44,7 @@ async function isFile(file) {
 export const RELAXED_HUMAN_CHECK = { checkAfter: Number.MAX_SAFE_INTEGER, fastReplyMs: 0 };
 
 export async function startServer({ distDir, env, getScript, record = () => {}, human = RELAXED_HUMAN_CHECK }) {
-  const fetchImpl = createFakeModel({ getScript, record, realFetch: fetch });
+  const fetchImpl = createFakeModel({ getScript, record, realFetch: meteredFetch() });
   const handler = createChatHandler({ env, fetchImpl, humanCheck: humanCheckFromEnv(env, human) });
   let apiRequests = 0;
   const root = path.resolve(distDir);

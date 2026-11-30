@@ -37,7 +37,7 @@ const sessionTurn = (t) => t.page.evaluate((key) => {
 const HUMAN_CHECK_HEADING = 'Quick check before Fitz replies';
 const BH = '/behavioral-health-ehr/';
 // The production model settings (real models): Azure OpenAI first, then the two Groq models.
-const PROD_ENV = { ...PROVIDER_ENV.azure, GROQ_API_KEY: PROVIDER_ENV.groq.GROQ_API_KEY, GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' };
+const PROD_ENV = { ...PROVIDER_ENV.azure, ASSISTANT_PROVIDER: 'azure', GROQ_API_KEY: PROVIDER_ENV.groq.GROQ_API_KEY, GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' };
 const AZURE_MODEL = PROVIDER_ENV.azure.AZURE_OPENAI_DEPLOYMENT;
 /** Everything Fitz showed in this turn: its messages and any error, never the visitor's own text. */
 const fitzText = (shown) => [...shown.messages.filter((message) => message.speaker === 'Fitz').map((message) => message.text), shown.error].join('\n');
