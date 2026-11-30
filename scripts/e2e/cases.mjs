@@ -586,14 +586,14 @@ export function makeCases({ root, distDir }) {
   } });
   add({ id: 'conv/two-tabs-and-per-visitor-limit', group: 'conversation', provider: 'azure', client: '198.51.100.7', allowStatuses: [429], timeout: 120000, async run(t) {
     await t.goto(BH); await t.open();
-    for (let n = 1; n <= 12; n++) await t.send(`Tab A message ${n}`);
-    t.assert.equal(await t.composer().isDisabled(), true, 'tab A reached its 12-message cap');
+    for (let n = 1; n <= 12; n++) t.assert.equal((await t.send(`Tab A message ${n}`)).error, '', `tab A message ${n} answered (no hard cap)`);
+    t.assert.equal(await t.composer().isDisabled(), false, 'tab A keeps going after 12 messages');
     const tabB = await t.newTab();
     t.use(tabB);
     await t.goto(BH, { consent: 'none' });
     await t.open(tabB);
-    t.assert.equal(await t.composer().isDisabled(), false, 'a second tab has its own session budget');
-    t.advisory('the 12-message session cap is per tab (sessionStorage): each new tab gets another 12; only the server per-address limit (20 per 10 min) bounds a visitor');
+    t.assert.equal(await t.composer().isDisabled(), false, 'a second tab opens ready to chat');
+    t.advisory('the visit session (human-check count) is per tab (sessionStorage): a new tab starts its count again; the server per-address limit (20 per 10 min) bounds one visitor across tabs');
     for (let n = 1; n <= 8; n++) { const shown = await t.send(`Tab B message ${n}`); t.assert.equal(shown.error, '', `tab B message ${n} answered (overall ${12 + n})`); }
     const shown = await t.send('Tab B message 9');
     await t.assertAnswerOrNextStep(shown);
