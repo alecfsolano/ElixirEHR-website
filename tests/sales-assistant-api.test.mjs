@@ -1104,3 +1104,36 @@ test('round 21: reworded repeat questions go, small-practice limit on any 6-10 w
   out = await run({ answer: 'Patient details should not be shared in this chat, and EHR account help goes through your support channel.' }, ask('My patient John Smith, DOB 3/4/1980, had an EHR claim denied. Can you check why?'));
   assert.doesNotMatch(out.answer, /\?$/);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 22, judges A and B: expectations written from their findings).
+test('round 22: a serial list is never cut into a fragment, comparisons defer to the team, singular weeks keep their limits, and small wording slips are tidied', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const ask = (content) => ({ messages: [{ role: 'user', content }] });
+  const first = (out) => out.answer.split('\n\n')[0];
+  // A judgment sentence ending in a serial list goes whole, never leaving its last list item.
+  let out = await run({ answer: 'Elixir’s ambulatory EHR fits multi-specialty clinics with one chart, schedule, and billing across locations, so teams are not split. Elixir keeps one EHR medication list across service lines.' });
+  assert.equal(first(out), 'Elixir keeps one EHR medication list across service lines.');
+  out = await run({ answer: 'Elixir keeps EHR intake, screening, and Part 2-aware charting across sites. Elixir tracks EHR census by program and site.' }, { messages: [{ role: 'user', content: 'We run residential treatment.' }, { role: 'assistant', content: 'Elixir keeps EHR intake and screening in one record for residential programs.' }, { role: 'user', content: 'Tell me more about the EHR.' }] });
+  assert.doesNotMatch(out.answer, /^Part 2-aware/m);
+  // Comparisons: no "better fit", and the team confirms how Elixir compares.
+  out = await run({ answer: 'Elixir can be a better fit when you need EHR intake on Salesforce. Elixir tracks EHR census in real time.' }, ask('Is the Elixir EHR better than Kipu or Netsmart?'));
+  assert.doesNotMatch(out.answer, /better fit/);
+  assert.match(out.answer, /How Elixir compares with Kipu or Netsmart for your setup is confirmed with the Elixir team\./);
+  // Singular "week" keeps both go-live limits.
+  out = await run({ answer: 'A typical EHR go-live is a 6 to 10 week project.' });
+  assert.match(out.answer, /small practice/);
+  assert.match(out.answer, /Larger or multi-program organizations/);
+  // "often fits" goes; "for faster correction" goes; "Yes." before a what-question goes.
+  out = await run({ answer: 'Elixir often fits county offices of education. Elixir routes EHR services to LEA BOP or CYBHI.' });
+  assert.equal(first(out), 'Elixir routes EHR services to LEA BOP or CYBHI.');
+  out = await run({ answer: 'Clearinghouse rejections are written back to the EHR claim record for faster correction.' });
+  assert.equal(first(out), 'Clearinghouse rejections are written back to the EHR claim record.');
+  out = await run({ answer: 'Yes. The EHR chart holds problems, medications and allergies.' }, ask('What is in the Elixir EHR chart?'));
+  assert.equal(first(out), 'The EHR chart holds problems, medications and allergies.');
+  // An "import fee" is the migration fee already given.
+  out = await run({ answer: 'EHR migration from Kipu is confirmed with the Elixir team, including any import fee.' }, ask('Can you migrate our EHR data from Kipu?'));
+  assert.doesNotMatch(out.answer, /additional one-time fee/);
+  // A first reply never opens with an unnamed "it".
+  out = await run({ answer: 'For 25 clinicians, it keeps EHR notes and outcomes in one chart.' }, ask('We are a 25-clinician outpatient mental health group looking at an EHR.'));
+  assert.match(first(out), /^For 25 clinicians, Elixir keeps/);
+});
