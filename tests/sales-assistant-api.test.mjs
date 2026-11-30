@@ -846,7 +846,8 @@ test('repeats spread over an earlier reply go, usage claims and help offers go, 
   const earlier = 'Elixir’s admissions workflow keeps calls and web inquiries in one pipeline, adds missed-callback alerts, and pushes pre-admission screening into the clinician queue. It also checks eligibility in real time and shows bed availability across locations before a bed is promised.';
   // A sentence whose words come from two sentences of one earlier reply is a repeat.
   let out = await run({ answer: 'Elixir can help with admissions by keeping calls and web inquiries in one queue, screening eligibility in real time, and showing bed availability across both locations. Elixir also tracks EHR census by program.' }, { messages: [{ role: 'user', content: 'Tell me about your EHR admissions.' }, { role: 'assistant', content: earlier }, { role: 'user', content: 'We would like to move within six months with the EHR.' }] });
-  assert.equal(out.answer, 'Elixir also tracks EHR census by program.');
+  // Round 20: an opening sentence no longer leans on a dropped one, so its "also" goes.
+  assert.equal(out.answer, 'Elixir tracks EHR census by program.');
   // Usage claims and offers to help map things go.
   out = await run({ answer: 'Elixir connects EVV to the EHR care record. The caregiver app and supervisor review are the pieces most agencies use first.' });
   assert.equal(out.answer, 'Elixir connects EVV to the EHR care record.');
@@ -871,7 +872,8 @@ test('fit claims go even before an "It" sentence, and limits are not added to re
   out = await run({ answer: 'Thanks, that’s a strong fit for Elixir’s residential EHR admissions. It tracks inquiries through admission.' });
   assert.equal(out.answer, 'Elixir tracks inquiries through admission.');
   out = await run({ answer: 'Elixir’s admissions workflow and real-time census fit a residential program moving from Kipu. Elixir also tracks EHR census by program.' });
-  assert.equal(out.answer, 'Elixir also tracks EHR census by program.');
+  // Round 20: an opening sentence no longer leans on a dropped one, so its "also" goes.
+  assert.equal(out.answer, 'Elixir tracks EHR census by program.');
   // A limit already given in an earlier reply is not given again.
   out = await run({ answer: 'Caregivers can check in offline in the EHR app.' }, { messages: [{ role: 'user', content: 'Tell me about the EHR caregiver app.' }, { role: 'assistant', content: 'Caregivers record visits in the EHR app. Assigned visits and tasks are downloaded to the device while connected.' }, { role: 'user', content: 'What about check-in with no signal in the EHR?' }] });
   assert.equal(out.answer, 'Caregivers can check in offline in the EHR app.');
@@ -1027,4 +1029,38 @@ test('round 19: migration answers, new judgment patterns, ONC and SOC 2 wording,
   // "Yes." answering a statement goes.
   out = await run({ answer: 'Yes. Elixir ties the EHR chart and claims to one record.' }, ask('We are moving our EHR from clinical only to clinical plus revenue.'));
   assert.equal(out.answer, 'Elixir ties the EHR chart and claims to one record.');
+});
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 20, judges A and B: expectations written from their findings).
+test('round 20: second-topic answers, IOP/PHP limit, more judgment and benefit wording, clause and confirm-line repeats, no dangling openers', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const ask = (content) => ({ messages: [{ role: 'user', content }] });
+  // The utilization review half of a two-part question is answered.
+  let out = await run({ answer: 'Elixir records EHR consent with its scope and purpose.' }, ask('How does the Elixir EHR handle 42 CFR Part 2 consent and utilization review?'));
+  assert.match(out.answer, /Utilization reviews \(admission, concurrent and retrospective\) share services and documentation with the authorization they justify\./);
+  // IOP and PHP fit is confirmed with the team.
+  out = await run({ answer: 'Elixir keeps EHR episodes for IOP and PHP on one chart.' }, ask('Does the Elixir EHR work for IOP and PHP programs?'));
+  assert.match(out.answer, /IOP and PHP workflow fit is confirmed with the Elixir team\./);
+  // Judgment and benefit wording goes.
+  out = await run({ answer: 'For a six-month move, Elixir can focus on the EHR admissions workflow. That usually matters most when admissions is the bottleneck. Elixir tracks EHR referrals in one queue.' });
+  assert.equal(out.answer, 'Elixir tracks EHR referrals in one queue.');
+  out = await run({ answer: 'Switching usually starts with EHR templates and data. Elixir assigns an EHR implementation lead.' });
+  assert.equal(out.answer, 'Elixir assigns an EHR implementation lead.');
+  out = await run({ answer: 'Elixir tracks EHR inquiries through placement, so admissions teams can move faster from first call to placement.' });
+  assert.equal(out.answer, 'Elixir tracks EHR inquiries through placement.');
+  // A repeated clause goes and the rest of the sentence stays; a repeated confirm line goes.
+  const earlier = 'Elixir keeps inquiries, admissions and real-time census in one EHR workflow for residential programs. How Elixir works with Kipu is confirmed with the Elixir team.';
+  out = await run({ answer: 'Elixir can keep inquiries, admissions and real-time census in one EHR workflow for residential treatment, and Kipu compatibility is confirmed with the Elixir team. Elixir also tracks EHR referral partners by source.' }, { messages: [{ role: 'user', content: 'We run residential treatment.' }, { role: 'assistant', content: earlier }, { role: 'user', content: 'Our admissions process is the main EHR problem.' }] });
+  assert.doesNotMatch(out.answer, /real-time census/);
+  assert.doesNotMatch(out.answer, /Kipu/);
+  assert.match(out.answer, /^Elixir tracks EHR referral partners by source\./);
+  // A dangling "also" or "then" after a dropped sentence is tidied.
+  out = await run({ answer: 'Elixir is a strong option for schools. It also tracks the EHR claim window by date of service.' });
+  assert.match(out.answer, /^It tracks the EHR claim window by date of service\.|^Elixir tracks the EHR claim window by date of service\./);
+  // The treatment-center limit is not added when the model already said it.
+  out = await run({ answer: 'Published EHR stories include Granite Recovery and OncoHost, and none of them is described as a treatment center.' }, ask('Which treatment centers use the Elixir EHR?'));
+  assert.equal((out.answer.match(/treatment center/g) ?? []).length, 1);
+  // A migration answer leaves out go-live timing nobody asked for.
+  out = await run({ answer: 'EHR migration from Kipu is confirmed with the Elixir team. A typical EHR go-live is 6 to 10 weeks for a small practice on a standard configuration.' }, ask('Can you migrate our EHR data from Kipu?'));
+  assert.doesNotMatch(out.answer, /6 to 10 weeks/);
 });
