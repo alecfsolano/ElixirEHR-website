@@ -1231,3 +1231,16 @@ test('round 25: fit verdicts go as a class, comparisons drop superiority, BAA cl
   out = await run({ answer: 'Start with the EHR billing facts for each student. Elixir’s routing engine uses those facts to send the service to the CYBHI fee schedule.' }, ask('Where do we start with CYBHI in the Elixir EHR?'));
   assert.doesNotMatch(out.answer, /those facts/);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 26, judge B: expectations written from its findings).
+test('round 26: a fit relative clause is cut in place, near repeats with many shared points go, licensing-depends tails go', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const first = (out) => out.answer.split('\n\n')[0];
+  let out = await run({ answer: 'Elixir keeps outpatient mental health EHR notes on one chart, with outcome tracking that fit a 25-clinician group.' });
+  assert.equal(first(out), 'Elixir keeps outpatient mental health EHR notes on one chart, with outcome tracking.');
+  const earlier = 'Elixir’s mental health EHR keeps therapy notes, risk updates, outcome tracking, shared caseloads and offline mobile documentation in one chart.';
+  out = await run({ answer: 'Elixir keeps outpatient therapy notes, outcome tracking, shared caseloads and mobile documentation in one EHR chart.' }, { messages: [{ role: 'user', content: 'We are a mental health group.' }, { role: 'assistant', content: earlier }, { role: 'user', content: 'Tell me more about the EHR.' }] });
+  assert.doesNotMatch(out.answer, /shared caseloads/);
+  out = await run({ answer: 'Whether you need existing Salesforce licenses is confirmed with the Elixir team for your EHR, since Salesforce licensing depends on how your organization will use Elixir.' });
+  assert.doesNotMatch(out.answer, /depends on/);
+});

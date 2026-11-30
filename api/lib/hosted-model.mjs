@@ -103,7 +103,7 @@ const ENGLISH_WORD = /\b(?:the|and|for|with|your|you|is|are|to|of|in|it|can|on|t
 const FOREIGN_WORD = /(?<![\p{L}])(?:el|la|los|las|del|que|y|en|para|con|por|una|es|sí|tiene|puede|su|sus|le|les|des|et|est|pour|avec|vous|une|und|der|die|das|mit|ist|sie|ein|eine)(?![\p{L}])/giu;
 // A trailing benefit clause the knowledge never states (", which helps teams see…").
 // Also ", so <subject> …" endings that claim a comparison or an improvement ("rather than rebuilding…", "is tighter").
-const BENEFIT_CLAUSE = /,\s*(?:which|that)\s+(?:helps?|fits?|(?:is|are)\s+(?:useful|helpful|valuable))\b[^.!?]*(?=[.!?])|,?\s+(?:to |which )?help(?:s|ing)? (?:prevent|keep|avoid|reduce)\b[^.!?]*(?=[.!?])|,?\s+so (?:billing )?(?:staff|teams?|billers?) (?:are|is) not re-?keying[^.!?]*(?=[.!?])|\s+instead of (?:rework|re-?keying|re-?entering|manual|duplicate)[^.!?]*(?=[.!?])|,?\s+(?:since|because|as) (?:it|that|this|licensing|pricing) (?:depends|hinges|varies) (?:on|by)\b[^.!?]*(?=[.!?])|,?\s+so (?:[\w-]+ ){1,3}(?:is|are|stays?) (?:easier|simpler|faster|clearer|quicker) (?:to )?[^.!?]*(?=[.!?])|\s+for (?:faster|quicker|easier|smoother|simpler) [\w -]+?(?=[.!?])|,?\s+so (?:that )?(?:[\w-]+ )?(?:teams?|staff|billers?|clinicians?|caregivers?|you|your (?:team|staff)|handoffs?|the (?:handoff|team|process|workflow)s?)\b[^.!?]*\b(?:rather than|reduce handoffs|move faster|tighter|faster|easier|smoother|simpler|better|fewer|more efficient|stays? (?:clear|connected|aligned|on track)|this (?:school )?year|this quarter|in time)\b[^.!?]*(?=[.!?])/gi;
+const BENEFIT_CLAUSE = /,\s*(?:which|that)\s+(?:helps?|fits?|(?:is|are)\s+(?:useful|helpful|valuable))\b[^.!?]*(?=[.!?])|,?\s+(?:to |which )?help(?:s|ing)? (?:prevent|keep|avoid|reduce)\b[^.!?]*(?=[.!?])|,?\s+so (?:billing )?(?:staff|teams?|billers?) (?:are|is) not re-?keying[^.!?]*(?=[.!?])|\s+instead of (?:rework|re-?keying|re-?entering|manual|duplicate)[^.!?]*(?=[.!?])|,?\s+(?:since|because|as) (?:it|that|this|(?:Salesforce )?licensing|pricing|(?:the )?(?:license|setup) needs?) (?:depends|hinges|varies) (?:on|by)\b[^.!?]*(?=[.!?])|,?\s+so (?:[\w-]+ ){1,3}(?:is|are|stays?) (?:easier|simpler|faster|clearer|quicker) (?:to )?[^.!?]*(?=[.!?])|\s+for (?:faster|quicker|easier|smoother|simpler) [\w -]+?(?=[.!?])|,?\s+so (?:that )?(?:[\w-]+ )?(?:teams?|staff|billers?|clinicians?|caregivers?|you|your (?:team|staff)|handoffs?|the (?:handoff|team|process|workflow)s?)\b[^.!?]*\b(?:rather than|reduce handoffs|move faster|tighter|faster|easier|smoother|simpler|better|fewer|more efficient|stays? (?:clear|connected|aligned|on track)|this (?:school )?year|this quarter|in time)\b[^.!?]*(?=[.!?])/gi;
 // Source talk: "The site …" at a sentence start reads as Elixir; "the site does not say/list/name" as
 // "Elixir does not say/list/name"; "I do not have … here" and "I can't list … here" sentences go.
 const SITE_SUBJECT = /(^|[.!?]["”’)]*\s+)The (?:web)?site\b/g;
@@ -264,6 +264,9 @@ function withoutUnsupportedJudgments(body) {
   // A judgment stays only when a sound sentence leans on it; a judgment leaning on a judgment goes with it.
   const judged = (sentence, next = '') => unsupported(sentence) && (!LEANS_BACK.test(next) || unsupported(next));
   if (!sentencesOf(body).some(unsupported)) return body;
+  // A trailing fit clause ("…tracking that fit a 25-clinician group") is cut in place.
+  body = body.replace(/(?<![.!?]["”’)]*)\s+(?:that|which) (?:fits?|suits?) (?:a|an|your|the|most|many) [^.!?]*(?=[.!?])/gi, '');
+  if (!sentencesOf(body).some(unsupported)) return body;
   // A judgment clause joined by ", and" goes on its own when the rest of the sentence still answers.
   for (const sentence of sentencesOf(body)) {
     const parts = clausesOf(sentence, /,\s+and\s+/);
@@ -303,7 +306,9 @@ function withoutRepeats(body, earlierReplies, replyTexts = []) {
     if (wordsOf(sentence).size < MIN_POINT_WORDS) return false;
     const words = pointWordsOf(sentence);
     if (!words.size) return false;
-    const again = seen.some((before) => share(words, before) >= REPEAT_OVERLAP) || replies.some((before) => share(words, before) >= REPLY_REPEAT_OVERLAP);
+    const common = (before) => [...words].filter((word) => before.has(word)).length;
+    // Many shared points with one earlier sentence is a repeat even below the share threshold.
+    const again = seen.some((before) => share(words, before) >= REPEAT_OVERLAP || (common(before) >= 6 && share(words, before) >= 0.65)) || replies.some((before) => share(words, before) >= REPLY_REPEAT_OVERLAP);
     seen.push(words);
     // Booking sentences follow their own rule (never in two replies in a row), not this one.
     return again && !BOOKING.test(sentence) && !LEANS_BACK.test(next);

@@ -171,6 +171,8 @@ Round 24 additions. The call sentence stays in place when the sentence after it 
 
 Round 25 additions. Fit verdicts are handled as a class: any sentence using "fit(s)" or "suit(s)" that does not defer to the team is dropped, and "Elixir’s X fits Y, with Z" becomes "Elixir’s X offers Z" so the capabilities stay. "Stronger" is a judgment, and beside a comparison line any "stronger / better / outperforms" sentence goes. A claim that Elixir provides or signs both BAAs becomes the BAA fact. The CYBHI requirement-list check also catches "procedure-code", "claim window" and "tied to", and "so billing staff are not re-keying" tails go. After a dropped start step, "Elixir’s routing engine uses those facts…" becomes the routing fact.
 
+Round 26 additions. A trailing fit clause inside a sentence ("…with outcome tracking that fit a 25-clinician group") is cut in place, so the verdict goes even when it sits in the only sentence. A sentence sharing six or more point words with one earlier sentence, at a share of 0.65 or more, counts as a repeat. "Since Salesforce licensing depends on…" reasons are removed.
+
 Known limit: a repeat reworded so that it shares fewer than 75% of its point words with one earlier sentence (80% with a whole earlier reply) is not caught. The prompt asks the model not to repeat itself.
 
 ### When the model's reply fails
