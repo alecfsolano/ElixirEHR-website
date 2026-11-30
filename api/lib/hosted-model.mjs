@@ -76,7 +76,7 @@ const START_STEP = /^(?:Start|Begin) (?:with|by)\b|^(?:First,|The first step)\b/
 // Licensing talk the visitor did not ask for (a reply about caregivers that turns to per-provider pricing).
 const PRICING_TALK = /\bper credentialed provider\b|\bpriced per\b|\bper-user\b|\bwritten quote\b|\bno standard price\b/i;
 // "Can Elixir help?" about a result or a deadline is not settled by the knowledge: no bare "Yes." opener.
-const ASKS_CAN_HELP = /\bcan (?:Elixir|it|you) help\b|\b(?:is|would) (?:Elixir|it) (?:be )?(?:a )?(?:good |right |strong )?fit\b|\b(?:does|will|would) (?:Elixir|it) (?:work|fit) for\b/i;
+const ASKS_CAN_HELP = /\bcan (?:Elixir|it|you) help\b|\b(?:is|would) (?:the )?(?:Elixir|it)(?: [\w-]+)? (?:be )?(?:a )?(?:good |right |strong )?fit\b|\b(?:does|will|would) (?:Elixir|it) (?:work|fit) for\b/i;
 // Limits the approved knowledge attaches to a fact: when the answer states the fact, the limit goes with it.
 const CAVEATS = [
   { when: /\bPart 2\b|\b42 CFR\b|substance use[^.!?]*\bconsent|\bconsent[^.!?]*substance use/i, has: /privacy reviewer/i, text: 'Applicable Part 2 requirements should be confirmed with your privacy reviewer.' },
@@ -86,7 +86,7 @@ const CAVEATS = [
   { when: /\b6 (?:to|–|-) ?10 weeks?\b/, has: /\b(?:larger|multi-program)\b[^.!?]*\b(?:scop|plan)/i, text: 'Larger or multi-program organizations have their timeline scoped with the Elixir team.' },
   { when: /\bper credentialed provider\b|\bpriced per\b/i, has: /\bquot(?:e|es|ed)\b|\bwritten price\b|\bafter scoping\b/i, text: 'There is no standard price: the Elixir team gives a written quote after scoping.' },
   { when: /\bSOC 2\b/, has: /^(?=[\s\S]*Mirketa)(?=[\s\S]*(?:non-?disclosure|\bNDA\b))/i, text: 'The SOC 2 Type II report belongs to Mirketa, which develops and operates Elixir, and is shared under a non-disclosure agreement.' },
-  { when: /\b(?:caregivers?|visits?|field|mobile app)\b[^.!?]*\b(?:offline|without (?:a )?(?:signal|connection)|no signal)\b|\b(?:offline|without (?:a )?(?:signal|connection)|no signal)\b[^.!?]*\b(?:caregivers?|visits?|(?:check|clock)[- ]?(?:in|out)|signatures?)\b/i, has: /\bdownload/i, sources: ['evv', 'caregiver-app', 'salesforce-evv'], text: 'Assigned visits and tasks are downloaded to the device while connected.' },
+  { when: /\b(?:caregivers?|visits?|field|mobile app)\b[^.!?]*\b(?:offline|without (?:a )?(?:signal|connection)|no signal)\b|\b(?:offline|without (?:a )?(?:signal|connection)|no signal)\b[^.!?]*\b(?:caregivers?|visits?|(?:check|clock)[- ]?(?:in|out)|signatures?)\b|\b(?:caregivers?|visits?)\b[^.!?]*\b(?:signal returns|reconnect\w*|back online)\b/i, has: /\bdownload/i, sources: ['evv', 'caregiver-app', 'salesforce-evv'], text: 'Assigned visits and tasks are downloaded to the device while connected.' },
   { when: /\bAppExchange\b[^.!?]*\bSecurity Review\b|\bSecurity Review\b[^.!?]*\bAppExchange\b/i, has: /point-in-time|not a HIPAA/i, text: 'The AppExchange Security Review is a point-in-time assessment of the application, not a HIPAA assessment.' },
   { when: /\bKipu\b[^.!?]*\b(?:sync\w*|integrat\w*|bi-?directional)\b|\b(?:sync\w*|integrat\w*|bi-?directional)\b[^.!?]*\bKipu\b/i, has: /\bown Kipu\b|Kipu (?:setup|instance)[^.!?]*confirm/i, text: 'How Elixir works with your own Kipu setup is confirmed with the Elixir team.' },
   { when: /\bBAAs?\b|Business Associate/i, has: /platform provider/i, text: 'The BAA covering the platform services is between your organization and the platform provider.' },
@@ -96,14 +96,14 @@ const CAVEATS = [
 const OFFER = /^(?:If (?:you(?:['’]d)? (?:want|like)|helpful|useful|it helps)\b|Would you like me to\b|I can also\b|I can help (?:you )?(?:map|outline|plan|walk|sketch|work out)\b)/i;
 // An outcome sentence leaning on the one before it ("That helps…"), a result the knowledge never states.
 const OUTCOME_SENTENCE = /^(?:That|This|Which)(?: (?!is\b|was\b)[a-z-]+)? (?:usually |often |typically )?(?:helps|lets|means|makes|gives|keeps|matters)\b|^(?:Those|These) (?:pieces|features|tools|capabilities|parts) help\b/i;
-const UNSUPPORTED_JUDGMENT = /\bsounds like a (?:good |strong |great )?fit\b|\b(?:is|['’]s) an? (?:good |great |strong |natural |solid )?fit\b|(?<!(?:could|may|might|can) )\bfits? (?:a|an|your) (?:[\w-]+ ){0,2}(?:program|practice|agency|clinic|group|move|transition|switch)\b|\b(?:good|great) match\b|\b(?:strong|great) option\b|\bstrongest\b|\bbest fit\b|\busually helps\b|\boften use[sd]?\b|\b(?:especially|particularly) (?:useful|helpful|valuable)\b|\bmost useful\b|\bfor many teams\b|\bfits? (?:[\w-]+ ){0,6}(?:well|nicely|perfectly)\b|\b(?:would|will) (?:focus on|start with|begin with|prioriti[sz]e)\b[^.!?]*\bfirst\b|\bkeeps? (?:full )?(?:control|ownership) of (?:its|your|their|the) data\b|\b(?:not )?(?:trapped|locked in)\b|\boften needs?\b|\bwell within (?:its |the )?scope\b|\b(?:can )?work(?:s|ing)? alongside\b|\b(?:is|are) (?:especially |particularly )?(?:useful|helpful|valuable) (?:when|if|for)\b|\boutgrows?\b|\bmost (?:agencies|teams|practices|clinics|organizations|providers|customers|groups) (?:use|start|choose|pick|begin)\b|\bpairs? (?:well|nicely)\b|\bcan fit (?:a|an|your)\b|\b(?:usually|typically|often) (?:the )?(?:fastest|best|easiest|quickest) (?:starting points?|places? to (?:start|begin)|first steps?)\b|\b(?:offices|districts|agencies|clinics|centers|practices|groups|organizations|schools|hospitals|providers) (?:of [\w ]+? )?use Elixir\b|\bcan help (?:teams?|staff|you|practices?|clinics?|providers?) (?:reduce|cut|lower|improve|speed|avoid)\b|\bwe can (?:talk|walk|go) (?:through|over)\b|\bcan focus on\b|\b(?:usually|often|typically) matters?\b|\bmatters most\b|\b(?:which|that) matters (?:when|if|for)\b|\b(?:switching|onboarding|implementation|rollout|setup) (?:usually|typically|often) (?:starts|begins)\b|\b(?:like|such as) yours\b|^For (?:IOP|PHP)(?: and (?:IOP|PHP))?, (?:it|Elixir)\b|(?<!(?:could|may|might|can) )\bfits (?:[\w-]+ ){0,4}(?:practices|programs|agencies|clinics|groups|organizations|teams|providers)\b|\bbetter (?:fit|choice|option|solution|match)\b|\bbetter than\b|\boften fits?\b/i;
+const UNSUPPORTED_JUDGMENT = /\bsounds like a (?:good |strong |great )?fit\b|\b(?:is|['’]s) an? (?:good |great |strong |natural |solid )?fit\b|(?<!(?:could|may|might|can) )\bfits? (?:a|an|your) (?:[\w-]+ ){0,2}(?:program|practice|agency|clinic|group|move|transition|switch)\b|\b(?:good|great) match\b|\b(?:strong|great) option\b|\bstrongest\b|\bbest fit\b|\busually helps\b|\boften use[sd]?\b|\b(?:especially|particularly) (?:useful|helpful|valuable)\b|\bmost useful\b|\bfor many teams\b|\bfits? (?:[\w-]+ ){0,6}(?:well|nicely|perfectly)\b|\b(?:would|will) (?:focus on|start with|begin with|prioriti[sz]e)\b[^.!?]*\bfirst\b|\bkeeps? (?:full )?(?:control|ownership) of (?:its|your|their|the) data\b|\b(?:not )?(?:trapped|locked in)\b|\boften needs?\b|\bwell within (?:its |the )?scope\b|\b(?:can )?work(?:s|ing)? alongside\b|\b(?:is|are) (?:especially |particularly )?(?:useful|helpful|valuable) (?:when|if|for)\b|\boutgrows?\b|\bmost (?:agencies|teams|practices|clinics|organizations|providers|customers|groups) (?:use|start|choose|pick|begin)\b|\bpairs? (?:well|nicely)\b|\bcan fit (?:a|an|your)\b|\b(?:usually|typically|often) (?:the )?(?:fastest|best|easiest|quickest) (?:starting points?|places? to (?:start|begin)|first steps?)\b|\b(?:offices|districts|agencies|clinics|centers|practices|groups|organizations|schools|hospitals|providers) (?:of [\w ]+? )?use Elixir\b|\bcan help (?:teams?|staff|you|practices?|clinics?|providers?) (?:reduce|cut|lower|improve|speed|avoid)\b|\bwe can (?:talk|walk|go) (?:through|over)\b|\bcan focus on\b|\b(?:usually|often|typically) matters?\b|\bmatters most\b|\b(?:which|that) matters (?:when|if|for)\b|\b(?:switching|onboarding|implementation|rollout|setup) (?:usually|typically|often) (?:starts|begins)\b|\b(?:like|such as) yours\b|^For (?:IOP|PHP)(?: and (?:IOP|PHP))?, (?:it|Elixir)\b|(?<!(?:could|may|might|can) )\bfits (?:[\w-]+ ){0,4}(?:practices|programs|agencies|clinics|groups|organizations|teams|providers)\b|\bbetter (?:fit|choice|option|solution|match)\b|\bbetter than\b|\boften fits?\b|\bfits? Elixir['’]s\b/i;
 // Function words: a reply where Spanish, French or German ones outnumber the English ones is in another
 // language and gets no English insertions. With neither (a very short reply) it counts as English.
 const ENGLISH_WORD = /\b(?:the|and|for|with|your|you|is|are|to|of|in|it|can|on|that|this)\b/gi;
 const FOREIGN_WORD = /(?<![\p{L}])(?:el|la|los|las|del|que|y|en|para|con|por|una|es|sí|tiene|puede|su|sus|le|les|des|et|est|pour|avec|vous|une|und|der|die|das|mit|ist|sie|ein|eine)(?![\p{L}])/giu;
 // A trailing benefit clause the knowledge never states (", which helps teams see…").
 // Also ", so <subject> …" endings that claim a comparison or an improvement ("rather than rebuilding…", "is tighter").
-const BENEFIT_CLAUSE = /,\s*(?:which|that)\s+(?:helps?|fits?|(?:is|are)\s+(?:useful|helpful|valuable))\b[^.!?]*(?=[.!?])|,?\s+(?:to |which )?help(?:s|ing)? (?:prevent|keep|avoid|reduce)\b[^.!?]*(?=[.!?])|\s+for (?:faster|quicker|easier|smoother|simpler) [\w -]+?(?=[.!?])|,?\s+so (?:that )?(?:[\w-]+ )?(?:teams?|staff|billers?|clinicians?|caregivers?|you|your (?:team|staff)|handoffs?|the (?:handoff|team|process|workflow)s?)\b[^.!?]*\b(?:rather than|reduce handoffs|move faster|tighter|faster|easier|smoother|simpler|better|fewer|more efficient|stays? (?:clear|connected|aligned|on track)|this (?:school )?year|this quarter|in time)\b[^.!?]*(?=[.!?])/gi;
+const BENEFIT_CLAUSE = /,\s*(?:which|that)\s+(?:helps?|fits?|(?:is|are)\s+(?:useful|helpful|valuable))\b[^.!?]*(?=[.!?])|,?\s+(?:to |which )?help(?:s|ing)? (?:prevent|keep|avoid|reduce)\b[^.!?]*(?=[.!?])|,?\s+so (?:[\w-]+ ){1,3}(?:is|are|stays?) (?:easier|simpler|faster|clearer|quicker) (?:to )?[^.!?]*(?=[.!?])|\s+for (?:faster|quicker|easier|smoother|simpler) [\w -]+?(?=[.!?])|,?\s+so (?:that )?(?:[\w-]+ )?(?:teams?|staff|billers?|clinicians?|caregivers?|you|your (?:team|staff)|handoffs?|the (?:handoff|team|process|workflow)s?)\b[^.!?]*\b(?:rather than|reduce handoffs|move faster|tighter|faster|easier|smoother|simpler|better|fewer|more efficient|stays? (?:clear|connected|aligned|on track)|this (?:school )?year|this quarter|in time)\b[^.!?]*(?=[.!?])/gi;
 // Source talk: "The site …" at a sentence start reads as Elixir; "the site does not say/list/name" as
 // "Elixir does not say/list/name"; "I do not have … here" and "I can't list … here" sentences go.
 const SITE_SUBJECT = /(^|[.!?]["”’)]*\s+)The (?:web)?site\b/g;
@@ -159,7 +159,7 @@ const CANT_BOOK = 'I can’t book a time here.';
 // The visitor speaking about their own systems, so a system named in the message is theirs.
 const OWN_SYSTEM = /\b(?:we|I)(?:['’]re| are| am)? (?:use|have|run|are on|switch\w*|mov\w*|currently)\b|\bwe['’]re on\b|\bour (?:current|existing|old)\b|\bwe are on\b/i;
 // Talk about the content as documents, reworded into plain facts.
-const SOURCE_REWORDS = [[/\b(?:in|from) (?:one|a) published (?:case(?: study)?|story)\b/gi, 'for one customer'], [/\b(?:a|one|the) published case stud(?:y|ies)\b/gi, 'one customer'], [/\bThe published (?=\d)/g, 'The typical '], [/\bthe published (?=\d)/g, 'the typical '], [/\bfrom a named system\b/gi, 'from your current system'], [/\bSalesforce Security Review\b/g, 'AppExchange Security Review'], [/\b(?:an |a )?ONC-certified (?:security )?framework\b(?: for [^.,!?]*)?/gi, 'certification under the ONC Health IT Certification Program'], [/\bSalesforce licens\w* (?:is|are) (?:part of|included in) (?:the|your) (?:setup|subscription|price|implementation)\b/gi, 'whether you need existing Salesforce licenses is confirmed with the Elixir team']];
+const SOURCE_REWORDS = [[/\b(?:in|from) (?:one|a) published (?:case(?: study)?|story)\b/gi, 'for one customer'], [/\b(?:a|one|the) published (?:[A-Z][\w-]* )?case stud(?:y|ies)\b/gi, 'one customer'], [/\bThe published (?=\d)/g, 'The typical '], [/\bthe published (?=\d)/g, 'the typical '], [/\bfrom a named system\b/gi, 'from your current system'], [/\bSalesforce Security Review\b/g, 'AppExchange Security Review'], [/\b(?:an |a )?ONC-certified (?:security )?framework\b(?: for [^.,!?]*)?/gi, 'certification under the ONC Health IT Certification Program'], [/\bSalesforce licens\w* (?:is|are) (?:part of|included in) (?:the|your) (?:setup|subscription|price|implementation)\b/gi, 'whether you need existing Salesforce licenses is confirmed with the Elixir team']];
 // Words in a non-Latin script, which never belong in an English reply.
 const NON_LATIN = /[\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u0DFF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
 // The qualifying questions in Spanish, for a Spanish answer that ends without one.
@@ -228,7 +228,7 @@ function dropSentences(text, drop) {
   }).filter(Boolean).join('\n\n');
 }
 // A sentence that leans on the one before it; the one before it is kept so this one still makes sense.
-const LEANS_BACK = /^(?:they|it|this|that|these|those|there|so|also|then)\b/i;
+const LEANS_BACK = /^(?:they|it|this|that|these|those|there(?!['’]s\b| (?:is|are)\b)|so|also|then)\b/i;
 const BOOKING = /discovery call|\bbook/i;
 // The answer talking about what its information does or does not include.
 const SOURCE_TALK = /,?\s*(?:but\s+|and\s+)?(?:that|this|the|those)\s+(?:list|details?|information|data)\s+(?:is|are)\s+not\s+(?:included|covered|listed|shown|available)\s+here/gi;
@@ -384,9 +384,9 @@ function finishReply(reply, request, { recentCall, firstFunnelTurn }) {
   if (english) body = body.replace(/;\s+(\p{Ll})/gu, (match, first) => `. ${first.toUpperCase()}`);
   body = dropSentences(body, (sentence) => NOT_HERE.test(sentence) || NOT_HAVE_HERE.test(sentence) || (english && NON_LATIN.test(sentence)));
   if (ASKS_WHERE_TO_START.test(latest)) {
-    // Only when something that answers the question remains; otherwise the model's own wording stays.
+    // A start step is an onboarding step the knowledge never gives; with nothing else left, the team confirms where to begin.
     const kept = dropSentences(body, (sentence) => START_STEP.test(sentence));
-    if (sentencesOf(kept).some((sentence) => wordsOf(sentence).size >= MIN_POINT_WORDS)) body = kept;
+    body = sentencesOf(kept).some((sentence) => wordsOf(sentence).size >= MIN_POINT_WORDS) ? kept : [kept, 'Where to begin for your organization is confirmed with the Elixir team.'].filter(Boolean).join(' ');
   }
   const migrationAsked = /\bmigrat\w*/i.test(latest);
   const pricingAsked = (migrationAsked ? ASKS_PRICE.test(latest) : BUYING_INTENT.test(latest) || reply.intent === 'demo' || reply.citations.some((citation) => citation.id === 'pricing-implementation'));
@@ -426,9 +426,10 @@ function finishReply(reply, request, { recentCall, firstFunnelTurn }) {
     // A comparison with named vendors is confirmed with the team, in one plain sentence.
     const vendors = latest.match(/\b(?:better than|versus|vs\.?|compared? (?:to|with)|compares? (?:to|with))\s+([A-Z][\w-]*(?:(?:,\s*|\s+or\s+|\s+and\s+)[A-Z][\w-]*)*)/)?.[1];
     if (vendors && !/\bcompar\w*[^.!?]*\bconfirm/i.test(body.replace(/[^.!?]*\bcomparison\b[^.!?]*\bconfirm[^.!?]*[.!?]\s*/gi, ''))) {
-      body = body.replace(/[^.!?]*\bcomparison\b[^.!?]*\bconfirm[^.!?]*[.!?]\s*/gi, '').trim();
+      body = body.replace(/[^.!?]*\bcomparison\b[^.!?]*\bconfirm[^.!?]*[.!?]\s*/gi, '').replace(/,?\s*but I (?:do not|don['’]t) have [^.!?]*\b(?:comparison|details|information)\b[^.!?]*(?=[.!?])/gi, '').trim();
       extra.push(`How Elixir compares with ${vendors} for your setup is confirmed with the Elixir team.`);
     }
+    if (ASKS_CAN_HELP.test(latest) && /\bfit\b/i.test(latest) && !/\bconfirm/i.test(body)) extra.push('Fit for your organization is confirmed with the Elixir team.');
     for (const limit of NARROWED_LIMITS) if (limit.asked.test(latest) && limit.when.test(body) && !limit.has.test(body)) extra.push(limit.text);
     // A current system the visitor has just named is acknowledged, not passed over.
     const system = reply.qualification.currentSystem;
@@ -458,6 +459,11 @@ function finishReply(reply, request, { recentCall, firstFunnelTurn }) {
   const asksToBook = ASKS_TO_BOOK.test(latest);
   const wantsCall = english && (buying || asksToBook) && !declined && reply.intent !== 'support' && !partnerOnly && (!recentCall || asksToBook) && !/discovery call/i.test(body);
   if (wantsCall) body = `${body} ${CALL_SENTENCE}`.trim();
+  // The booking sentence is given once.
+  if (english && body.includes(CALL_SENTENCE)) {
+    const at = body.indexOf(CALL_SENTENCE) + CALL_SENTENCE.length;
+    body = `${body.slice(0, at)}${dropSentences(body.slice(at), (sentence) => /\bdiscovery call\b[^.!?]*\b(?:button|in this chat)\b/i.test(sentence))}`.replace(/\s{2,}/g, ' ').trim();
+  }
   // The call sentence ends the body unless what follows it is about the call.
   if (english && body.includes(CALL_SENTENCE) && !body.trim().endsWith(CALL_SENTENCE) && !/\bcall\b/i.test(body.slice(body.indexOf(CALL_SENTENCE) + CALL_SENTENCE.length))) body = `${body.replace(CALL_SENTENCE, '').replace(/\s{2,}/g, ' ').trim()} ${CALL_SENTENCE}`;
   if (body.includes(TIMELINE_NOTE) && /\bLarger or multi-program organizations have their timeline scoped\b/.test(body)) body = body.replace(TIMELINE_NOTE, '').replace(/\s{2,}/g, ' ').trim();
@@ -470,6 +476,10 @@ function finishReply(reply, request, { recentCall, firstFunnelTurn }) {
   if (!english && spanish && mayAsk && !closing && body && reply.citations.length > 0) {
     const field = nextField && open(nextField) ? nextField : QUESTION_ORDER.find(open);
     if (field) { closing = QUALIFICATION_FIELDS_ES[field]; nextField = field; }
+  }
+  if (!english && NON_LATIN.test(closing) && !NON_LATIN.test(latest)) {
+    const field = nextField && open(nextField) ? nextField : QUESTION_ORDER.find(open);
+    closing = spanish && field && mayAsk ? QUALIFICATION_FIELDS_ES[field] : '';
   }
   if (!english) { /* the model's own closing question stays, in the visitor's language */ }
   else if (nextField) closing = QUALIFICATION_FIELDS[nextField];

@@ -853,9 +853,10 @@ test('repeats spread over an earlier reply go, usage claims and help offers go, 
   assert.equal(out.answer, 'Elixir connects EVV to the EHR care record.');
   out = await run({ answer: 'Elixir keeps EHR intake and billing on one record. I can help map that to your current process.' });
   assert.equal(out.answer, 'Elixir keeps EHR intake and billing on one record.');
-  // Asked where to start, a reply that is only a first step keeps it rather than leaving nothing.
+  // Asked where to start, a reply that is only a first step defers to the team (round 23; it kept the step before).
   out = await run({ answer: 'Start with the claim routing rules that tie each EHR note to its CYBHI payer.' }, { messages: [{ role: 'user', content: 'We have not submitted any CYBHI claims from our EHR yet. Where do we start?' }] });
-  assert.equal(out.answer, 'Start with the claim routing rules that tie each EHR note to its CYBHI payer.');
+  // Round 23: a start step is an onboarding step the knowledge never gives, so the team confirms where to begin.
+  assert.equal(out.answer, 'Where to begin for your organization is confirmed with the Elixir team.');
   // A SOC 2 answer that already says Mirketa and non-disclosure gets no second SOC 2 sentence.
   out = await run({ answer: 'Mirketa’s SOC 2 Type II report for the EHR is shared under a nondisclosure agreement.' });
   assert.equal((out.answer.match(/SOC 2/g) ?? []).length, 1);
@@ -932,7 +933,8 @@ test('rollout orders, data-control and loose fit claims go, foreign script leave
   assert.equal(out.answer, 'Migration from your current system is handled in EHR scoping.');
   // A bare "Yes." to a fit question goes.
   out = await run({ answer: 'Yes. Elixir supports cash-pay EHR billing.' }, { messages: [{ role: 'user', content: 'Is Elixir a good fit for a cash-pay clinic EHR?' }] });
-  assert.equal(out.answer, 'Elixir supports cash-pay EHR billing.');
+  // Round 23: a fit question also gets the confirm line.
+  assert.equal(out.answer, 'Elixir supports cash-pay EHR billing. Fit for your organization is confirmed with the Elixir team.');
 });
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 16: a Spanish reply with no question gets the Spanish qualifying question).
@@ -1136,4 +1138,37 @@ test('round 22: a serial list is never cut into a fragment, comparisons defer to
   // A first reply never opens with an unnamed "it".
   out = await run({ answer: 'For 25 clinicians, it keeps EHR notes and outcomes in one chart.' }, ask('We are a 25-clinician outpatient mental health group looking at an EHR.'));
   assert.match(first(out), /^For 25 clinicians, Elixir keeps/);
+});
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 23, judges A and B: expectations written from their findings).
+test('round 23: one booking sentence, start questions without a start step defer, more judgments and source talk, Spanish closings stay Spanish, fit questions defer, signal-return offline keeps the download note', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const ask = (content) => ({ messages: [{ role: 'user', content }] });
+  // The booking sentence appears once.
+  let out = await run({ answer: 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat. It opens the EHR Contact Us page. You can book a discovery call with the Book a discovery call button in this chat.' }, ask('How do I book an EHR discovery call?'));
+  assert.equal((out.answer.match(/book a discovery call/gi) ?? []).length, 2, out.answer);
+  // A start question answered only with a start step defers to the team.
+  out = await run({ answer: 'Start with the EHR claim path Elixir already routes by student status.' }, ask('Where do we start with the Elixir EHR?'));
+  assert.match(out.answer, /^Where to begin for your organization is confirmed with the Elixir team\./);
+  // "fits Elixir’s" and "strongest" before "There’s…" go.
+  out = await run({ answer: 'A county office of education fits Elixir’s EHR software. Elixir routes EHR services by IEP or IFSP status.' });
+  assert.equal(out.answer.split('\n\n')[0], 'Elixir routes EHR services by IEP or IFSP status.');
+  out = await run({ answer: 'Elixir’s EHR contact center is strongest when you want intake in Salesforce. There’s an EHR census view across sites for admissions.' });
+  assert.doesNotMatch(out.answer, /strongest/);
+  // Case-study source talk with a product name is reworded; "I don’t have … details" goes beside the comparison line.
+  out = await run({ answer: 'There’s a published KIPU case study with an EHR sync for one provider, but I don’t have Netsmart-specific comparison details.' }, ask('Is the Elixir EHR better than Kipu or Netsmart?'));
+  assert.doesNotMatch(out.answer, /published|I don’t have/);
+  // A non-Latin word in a Spanish closing question gets the Spanish canonical question instead.
+  out = await run({ answer: 'Sí, Elixir tiene un EHR para la salud mental con notas y planes de tratamiento.\n\n¿Qué tipo de clínica u संगठन atienden?' }, ask('¿Elixir tiene un EHR para la salud mental?'));
+  assert.doesNotMatch(out.answer, /[ऀ-ॿ]/);
+  assert.match(out.answer, /\n\n¿Qué tipo de organización de salud representa\?$/);
+  // A fit question gets the confirm line when the body has none.
+  out = await run({ answer: 'Elixir schedules PHQ-9 screening in the EHR chart.' }, ask('Is the Elixir EHR a good fit for outpatient mental health?'));
+  assert.match(out.answer, /Fit for your organization is confirmed with the Elixir team\./);
+  // Benefit tail on a different subject goes.
+  out = await run({ answer: 'Elixir records each SDOH screening on the EHR patient record, so follow-up is easier to track.' });
+  assert.equal(out.answer.split('\n\n')[0], 'Elixir records each SDOH screening on the EHR patient record.');
+  // Caregivers syncing "when signal returns" keep the download note.
+  out = await run({ answer: 'Caregivers keep documenting EHR visits and the data syncs when signal returns.', citationIds: ['caregiver-app'] });
+  assert.match(out.answer, /downloaded to the device/);
 });
