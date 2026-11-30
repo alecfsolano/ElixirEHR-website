@@ -1209,3 +1209,25 @@ test('round 24: the call sentence keeps a sentence leaning on it, more fit wordi
   assert.doesNotMatch(out.answer, /can handle migration/);
   assert.match(out.answer, /Migration from your current system is confirmed with the Elixir team/);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 25, judges A and B: expectations written from their findings).
+test('round 25: fit verdicts go as a class, comparisons drop superiority, BAA claims of both agreements become the fact, CYBHI requirement lists in any wording become the routing fact', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const ask = (content) => ({ messages: [{ role: 'user', content }] });
+  const first = (out) => out.answer.split('\n\n')[0];
+  let out = await run({ answer: 'Elixir routes EHR services to LEA BOP or CYBHI by IEP status. That fits a district that is enrolled but has not started claims yet.' });
+  assert.equal(first(out), 'Elixir routes EHR services to LEA BOP or CYBHI by IEP status.');
+  out = await run({ answer: 'Elixir’s ambulatory EHR and mental health EHR fit outpatient programs, with shared charts and outcome measures like PHQ-9 and GAD-7.' }, ask('Is the Elixir EHR a good fit for outpatient mental health?'));
+  assert.doesNotMatch(out.answer, /\bfit outpatient/);
+  assert.match(out.answer, /shared charts and outcome measures like PHQ-9 and GAD-7/);
+  out = await run({ answer: 'Elixir is stronger when you want EHR intake and admissions in one Salesforce workflow.' }, ask('Is the Elixir EHR better than Kipu or Netsmart?'));
+  assert.doesNotMatch(out.answer, /stronger/);
+  out = await run({ answer: 'Elixir does provide two Business Associate Agreements for the EHR, including one for Elixir’s own access to protected health information.' });
+  assert.match(out.answer, /Elixir signs a BAA covering its own access to protected health information, and the BAA for the platform services is between your organization and the platform provider\./);
+  assert.doesNotMatch(out.answer, /provide two/);
+  out = await run({ answer: 'It keeps the claim window, consent, provider credential, and procedure-code checks tied to the EHR note so billing staff are not re-keying data.' });
+  assert.match(out.answer, /LEA BOP or the CYBHI fee schedule by IEP\/IFSP status/);
+  assert.doesNotMatch(out.answer, /procedure-code|re-keying/);
+  out = await run({ answer: 'Start with the EHR billing facts for each student. Elixir’s routing engine uses those facts to send the service to the CYBHI fee schedule.' }, ask('Where do we start with CYBHI in the Elixir EHR?'));
+  assert.doesNotMatch(out.answer, /those facts/);
+});
