@@ -61,7 +61,7 @@ test('upstream failure, timeout and malformed model output never leak provider d
   }
 });
 
-test('one transient model failure is retried once; auth, rate-limit and timeout failures are not', async () => {
+test('one transient model failure or hung call is retried once; auth and rate-limit failures are not', async () => {
   const good = () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Hello', citationIds: [] }) } }] }));
   const timeout = () => { const error = new Error('timed out'); error.name = 'TimeoutError'; throw error; };
   const cases = [
@@ -71,7 +71,9 @@ test('one transient model failure is retried once; auth, rate-limit and timeout 
     { name: 'two failures', steps: [() => new Response('down', { status: 500 }), () => new Response('down', { status: 500 }), good], status: 503, calls: 2 },
     { name: 'auth failure', steps: [() => new Response('denied', { status: 401 }), good], status: 503, calls: 1 },
     { name: 'rate limit', steps: [() => new Response('slow down', { status: 429 }), good], status: 429, calls: 1 },
-    { name: 'timeout', steps: [timeout, good], status: 503, calls: 1 },
+    // A hung call is retried once: Azure occasionally never answers a request, and the retry does.
+    { name: 'timeout then success', steps: [timeout, good], status: 200, calls: 2 },
+    { name: 'two timeouts', steps: [timeout, timeout, good], status: 503, calls: 2 },
   ];
   for (const { name, steps, status, calls } of cases) {
     let made = 0;

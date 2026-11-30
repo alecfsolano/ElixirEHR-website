@@ -433,7 +433,8 @@ function answerProblem(text) {
 const JSON_REPLY_RULE = 'Return a JSON object with answer (plain text, max 4000 chars), citationIds (only IDs of sources actually used), qualification (only visitor-stated exact phrases, max 160 chars per field, null for unknown values), nextField (the field your one qualifying question asks about, if it is unanswered and unskipped, otherwise null; timeline means when they hope to change systems, never a meeting time), and intent (demo when the visitor asks for a demo, a call, pricing for their organization or to talk to sales; support when an existing customer asks for help with their account; decline only when the visitor says they do not want to be contacted or sold to; explore for everything else, including off-topic or unsafe messages you redirect). No HTML, Markdown or URLs. Put source IDs only in citationIds, never in the answer. Extract known facts before choosing the next question, including facts the visitor states in passing (for example "aesthetic practice" is the organization type and "a group of 12 therapists" is the size); do not ask for information the visitor already supplied.';
 const PLAIN_REPLY_RULE = 'Reply with the word ANSWER: followed by your answer to the visitor as plain text (max 4000 chars) and nothing else. No JSON, HTML, Markdown, URLs or source IDs. Do not ask for information the visitor already supplied.';
 
-const MODEL_TIMEOUT_MS = 20000;
+// A normal reply takes 2-6 seconds; a call still open at 12 seconds has hung and is tried once more.
+const MODEL_TIMEOUT_MS = 12000;
 const MODEL_RETRY_DELAY_MS = 300;
 // The function host stops a request at 45 seconds; every model attempt must end before that.
 const TURN_DEADLINE_MS = 40000;
@@ -575,16 +576,16 @@ export function createHostedModel({ env, fetchImpl = fetch }) {
         const choice = payload?.choices?.[0];
         return parseReply(choice?.message?.content, { plain, truncated: choice?.finish_reason === 'length' });
       };
-      // Up to two attempts on one model: the same request again after a server error or dropped
-      // connection, plain text after a reply the structured mode could not produce (repeating that
-      // request tends to fail again). Never for a rate limit or a rejected key, and never after a
-      // timeout: a second full wait on the same model would outlast the function's time limit.
+      // Up to two attempts on one model: the same request again after a server error, a dropped
+      // connection or a hung call (a timeout), plain text after a reply the structured mode could not
+      // produce (repeating that request tends to fail again). Never for a rate limit, a rejected key or
+      // a turn too close to its deadline; the retry gets only the time left before the fallback reserve.
       const tryModel = async (target, reserve) => {
         try { return await attempt(target, false, reserve); }
         catch (error) {
           if (!(error instanceof ModelAttemptError)) throw error;
           onAttemptFailed(error.reason);
-          if (error.slow) throw error;
+          if (error.slow && error.reason !== 'timeout') throw error;
           await new Promise((resolve) => setTimeout(resolve, MODEL_RETRY_DELAY_MS));
           try { return await attempt(target, error.format, reserve); }
           catch (second) {
