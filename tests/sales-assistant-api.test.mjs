@@ -1274,3 +1274,13 @@ test('round 27 A: outcomes after a leading clause, switching steps, and a "secon
   assert.match(out.answer, /^Elixir signs a BAA covering its own access to protected health information/);
   assert.doesNotMatch(out.answer, /second BAA/);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 28, judge B: expectations written from its findings).
+test('round 28: "ties" lists of DHCS requirements become the routing fact, and a garbled works-alongside confirm line is reworded', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  let out = await run({ answer: 'For CYBHI, the EHR routing engine ties each service to a covered student, documented consent, eligible credential, procedure code, payer format and filing window.' });
+  assert.match(out.answer, /LEA BOP or the CYBHI fee schedule by IEP\/IFSP status/);
+  assert.doesNotMatch(out.answer, /payer format/);
+  out = await run({ answer: 'Elixir works alongside a Kipu setup is confirmed with the Elixir team, and it can keep EHR intake and census in one workflow.' });
+  assert.match(out.answer, /^How Elixir works with your own Kipu setup is confirmed with the Elixir team/);
+});

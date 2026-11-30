@@ -175,7 +175,13 @@ Round 26 additions. A trailing fit clause inside a sentence ("…with outcome tr
 
 Round 27 additions. "<Organizations> use Elixir for X" and "<a long subject> fits Elixir’s X" are rewritten to "Elixir supports X" when X is a real point, so a usage or fit claim cannot survive by being the only sentence. "Elixir’s routing engine uses IEP or IFSP status first…" becomes the routing fact. "Elixir can confirm <system> compatibility with your setup" becomes the own-setup confirm line. Word stems match "inquiries" with "inquiry". A reply that would be only the call sentence right after the visitor stated a timeline opens with the timing note. An outcome after a leading "For …," clause is dropped like any outcome sentence; "switching usually means/involves…" is a rollout order; "a second BAA" becomes the BAA fact.
 
-Known limit: a repeat reworded so that it shares fewer than 75% of its point words with one earlier sentence (80% with a whole earlier reply) is not caught. The prompt asks the model not to repeat itself.
+Round 28 additions. "Ties … to" counts as listing DHCS requirements as Elixir checks. "Elixir works alongside a <system> setup is confirmed…" becomes the own-setup confirm line.
+
+Known limits (from rounds 20 to 28, 104 live turns per round, judged by two independent reviewers against the knowledge):
+- The finishing rules remove each wording of an unsupported claim they know. The model keeps finding new wordings, so a typical round still has 1 to 5 of 84 items graded FAIL (round 28: 0 in the golden and knowledge sections, 2 in edge cases and conversations), mostly a fit or usage judgment, a DHCS requirement list presented as Elixir's checks, or a repeat in a long conversation.
+- A repeat reworded so that it shares fewer than 75% of its point words with one earlier sentence (80% with a whole earlier reply, or six words at 65%) is not caught; the visitor's own words count toward the share, so restating the visitor's situation can hide a repeat.
+- When a turn's only new point is dropped as a repeat, the reply can be the call sentence alone (a newly stated timeline gets the timing note; a newly stated main problem does not).
+- Raising AZURE_OPENAI_REASONING_EFFORT from low to medium was measured on the same build (round 28): the same quality (68 vs 69 PASS, 2 vs 2 FAIL) at about twice the latency (p50 3.8 s vs 2.1 s, p95 7.8 s vs 3.2 s), so production stays on low. The prompt asks the model not to repeat itself.
 
 ### When the model's reply fails
 
