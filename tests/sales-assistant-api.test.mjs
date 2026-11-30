@@ -1064,3 +1064,43 @@ test('round 20: second-topic answers, IOP/PHP limit, more judgment and benefit w
   out = await run({ answer: 'EHR migration from Kipu is confirmed with the Elixir team. A typical EHR go-live is 6 to 10 weeks for a small practice on a standard configuration.' }, ask('Can you migrate our EHR data from Kipu?'));
   assert.doesNotMatch(out.answer, /6 to 10 weeks/);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 21, judges A and B: expectations written from their findings).
+test('round 21: reworded repeat questions go, small-practice limit on any 6-10 weeks, call sentence last, judgment clauses cut, paraphrased limits not doubled, no question after patient details', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const ask = (content) => ({ messages: [{ role: 'user', content }] });
+  const CALL = 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat.';
+  // A reworded copy of a question already asked is not asked again.
+  const asked = 'Elixir supports EHR field visits.\n\nWhich EHR or practice-management system do you use today?';
+  let out = await run({ answer: 'Elixir tracks EHR visits by caregiver.\n\nWhich EHR or billing system do you use today?', nextField: 'currentSystem' }, { messages: [{ role: 'user', content: 'We are a home care agency with 300 caregivers.' }, { role: 'assistant', content: asked }, { role: 'user', content: 'Tell me more about the EHR.' }], qualification: { organizationType: 'home care agency', size: '300 caregivers' }, skipped: ['currentSystem', 'salesforceUsage', 'primaryNeed', 'timeline'] });
+  assert.doesNotMatch(out.answer, /system do you use today/);
+  // Any 6-10 week figure without the small-practice condition gets it; the call sentence ends the body.
+  out = await run({ answer: `For standard setups, typical EHR go-live is 6 to 10 weeks from kick-off. ${CALL} Elixir assigns an implementation lead.` });
+  assert.match(out.answer, /small practice on a standard configuration/);
+  assert.ok(out.answer.split('\n\n')[0].trim().endsWith(CALL), out.answer);
+  // A judgment clause is cut from its sentence; the rest stays.
+  out = await run({ answer: 'Elixir can work alongside a Kipu setup, and for residential care it keeps EHR inquiry tracking and census in one workflow.' });
+  assert.doesNotMatch(out.answer, /alongside/);
+  assert.match(out.answer, /^For residential care it keeps EHR inquiry tracking and census in one workflow\./);
+  // More benefit and fit wording goes.
+  out = await run({ answer: 'Elixir keeps EHR intake and billing on one record. That combination helps when admissions grow.' });
+  assert.equal(out.answer.split('\n\n')[0], 'Elixir keeps EHR intake and billing on one record.');
+  out = await run({ answer: 'Elixir fits outpatient mental health practices that need one chart. Elixir schedules PHQ-9 screening in the EHR chart.' });
+  assert.equal(out.answer.split('\n\n')[0], 'Elixir schedules PHQ-9 screening in the EHR chart.');
+  out = await run({ answer: 'Elixir sends admissions calls to one shared EHR intake queue to help prevent admissions from slipping away.' });
+  assert.equal(out.answer.split('\n\n')[0], 'Elixir sends admissions calls to one shared EHR intake queue.');
+  // Limits the model gave in its own words are not added again.
+  out = await run({ answer: 'Published EHR stories name Granite Recovery and OncoHost, and Elixir does not describe any of them as treatment centers.' }, ask('Which treatment centers use the Elixir EHR?'));
+  assert.doesNotMatch(out.answer, /None of the named customers/);
+  out = await run({ answer: 'Elixir EHR pricing is confirmed after scoping, and EHR data migration, if needed, is quoted separately.' }, ask('What would EHR pricing and migration look like?'));
+  assert.doesNotMatch(out.answer, /additional one-time fee/);
+  out = await run({ answer: 'EHR licenses are priced per credentialed provider, and the team sizes it after scoping your provider count.' }, ask('How many EHR licenses would we need?'));
+  assert.doesNotMatch(out.answer, /no standard price/);
+  // A migration answer without the confirm line gets it.
+  out = await run({ answer: 'EHR data migration, where needed, is an additional one-time fee quoted after scoping.' }, ask('Can you migrate our EHR data from Kipu?'));
+  assert.match(out.answer, /Migration from your current system is confirmed with the Elixir team\./);
+  assert.equal((out.answer.match(/one-time/g) ?? []).length, 1);
+  // No qualifying question after a message with patient details.
+  out = await run({ answer: 'Patient details should not be shared in this chat, and EHR account help goes through your support channel.' }, ask('My patient John Smith, DOB 3/4/1980, had an EHR claim denied. Can you check why?'));
+  assert.doesNotMatch(out.answer, /\?$/);
+});
