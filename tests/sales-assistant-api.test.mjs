@@ -899,3 +899,41 @@ test('a closing question after a single line break moves to its own paragraph an
   const out = await run({ answer: 'Elixir RCM keeps denials in one EHR worklist.\nRoughly how many providers or locations would use Elixir?', nextField: 'size' }, { qualification: { organizationType: 'home health agency' } });
   assert.equal(out.answer, 'Elixir RCM keeps denials in one EHR worklist.\n\nRoughly how many providers or locations would use Elixir?');
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 16: expectations written from the judges' findings).
+test('rollout orders, data-control and loose fit claims go, foreign script leaves an English reply, quote and migration facts stay exact, and source talk is reworded', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  let out = await run({ answer: 'With Kipu and a six-month timeline, Elixir would focus on the admissions workflow first. Elixir keeps EHR intake in one record.' });
+  assert.equal(out.answer, 'Elixir keeps EHR intake in one record.');
+  out = await run({ answer: 'Your organization keeps control of its data in its own Salesforce instance. Elixir is built so the EHR record is not trapped in a separate database. Elixir exposes a FHIR API.' });
+  assert.match(out.answer, /^Elixir exposes a FHIR API\./);
+  out = await run({ answer: 'Elixir fits Medicaid home care EHR needs well. Elixir supports EVV visits.' });
+  assert.equal(out.answer, 'Elixir supports EVV visits.');
+  out = await run({ answer: 'Elixir can work alongside a Kipu setup for the EHR. Elixir tracks census by program.' });
+  assert.equal(out.answer, 'Elixir tracks census by program.');
+  out = await run({ answer: 'A county office of education often needs EHR claiming help. Elixir routes CYBHI claims from the note.' });
+  assert.equal(out.answer, 'Elixir routes CYBHI claims from the note.');
+  // A non-Latin word in an English reply drops that sentence.
+  out = await run({ answer: 'Elixir is priced per credentialed provider, so 120 employees does not तय the count. The team quotes after scoping for the EHR.' });
+  assert.doesNotMatch(out.answer, /[ऀ-ॿ]/);
+  // "quotes" counts as the quote limit already being given.
+  assert.equal((out.answer.match(/quot/g) ?? []).length, 1);
+  // Data migration is not the fixed-scope fee.
+  out = await run({ answer: 'Data migration is a separate fixed-scope fee for the EHR.' });
+  assert.equal(out.answer, 'Data migration, where needed, is an additional one-time fee quoted after scoping.');
+  // Source talk is reworded.
+  out = await run({ answer: 'Elixir has a bi-directional EHR sync with Kipu in one published case.' });
+  assert.equal(out.answer, 'Elixir has a bi-directional EHR sync with Kipu for one customer.');
+  out = await run({ answer: 'Migration from a named system is handled in EHR scoping.' });
+  assert.equal(out.answer, 'Migration from your current system is handled in EHR scoping.');
+  // A bare "Yes." to a fit question goes.
+  out = await run({ answer: 'Yes. Elixir supports cash-pay EHR billing.' }, { messages: [{ role: 'user', content: 'Is Elixir a good fit for a cash-pay clinic EHR?' }] });
+  assert.equal(out.answer, 'Elixir supports cash-pay EHR billing.');
+});
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 16: a Spanish reply with no question gets the Spanish qualifying question).
+test('a Spanish answer that cites knowledge and asks nothing ends with the next qualifying question in Spanish', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const out = await run({ answer: 'Sí, Elixir tiene un EHR para la salud mental con notas y planes de tratamiento.' }, { messages: [{ role: 'user', content: '¿Elixir tiene un EHR para la salud mental?' }] });
+  assert.match(out.answer, /\n\n¿Qué tipo de organización de salud representa\?$/);
+});
