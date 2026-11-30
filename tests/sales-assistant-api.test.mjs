@@ -1244,3 +1244,33 @@ test('round 26: a fit relative clause is cut in place, near repeats with many sh
   out = await run({ answer: 'Whether you need existing Salesforce licenses is confirmed with the Elixir team for your EHR, since Salesforce licensing depends on how your organization will use Elixir.' });
   assert.doesNotMatch(out.answer, /depends on/);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 27, judge B: expectations written from its findings).
+test('round 27: usage and long fit claims are rewritten to what Elixir supports, CYBHI status-first sentences become the routing fact, confirm-compatibility wording, a stated timeline is acknowledged', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const first = (out) => out.answer.split('\n\n')[0];
+  let out = await run({ answer: 'County offices of education use Elixir for school-based behavioral health EHR billing with CYBHI routing.' });
+  assert.match(first(out), /^Elixir supports school-based behavioral health EHR billing with CYBHI routing\./);
+  out = await run({ answer: 'Residential substance use care with two locations fits Elixir’s EHR inquiry pipeline and real-time census management.' });
+  assert.match(first(out), /^Elixir supports EHR inquiry pipeline and real-time census management\./);
+  out = await run({ answer: 'Elixir’s CYBHI routing engine uses IEP or IFSP status first, then applies the payer checks in the EHR so the right claim path is chosen.' });
+  assert.match(out.answer, /LEA BOP or the CYBHI fee schedule by IEP\/IFSP status/);
+  out = await run({ answer: 'Elixir can confirm Kipu compatibility with your setup, including EHR intake workflows.' });
+  assert.match(first(out), /How Elixir works with your own Kipu setup is confirmed with the Elixir team/);
+  const CALL = 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat.';
+  out = await run({ answer: CALL, intent: 'demo', qualification: { timeline: 'within six months' } }, { messages: [{ role: 'user', content: 'We run an EHR for residential care.' }, { role: 'assistant', content: 'Elixir tracks EHR census by site.' }, { role: 'user', content: 'We would like to move our EHR within six months.' }] });
+  assert.match(first(out), /^The Elixir team confirms timing during scoping\./);
+});
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 27, judge A: expectations written from its findings).
+test('round 27 A: outcomes after a leading clause, switching steps, and a "second BAA" go', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const first = (out) => out.answer.split('\n\n')[0];
+  let out = await run({ answer: 'Elixir routes EHR services to LEA BOP or CYBHI by IEP status. For a district already enrolled, that gives your team a clearer path to claims this school year.' });
+  assert.equal(first(out), 'Elixir routes EHR services to LEA BOP or CYBHI by IEP status.');
+  out = await run({ answer: 'Switching usually means scoping your current EHR, then setting up telehealth and billing. Elixir assigns an EHR implementation lead.' });
+  assert.equal(first(out), 'Elixir assigns an EHR implementation lead.');
+  out = await run({ answer: 'Elixir does provide a Business Associate Agreement for the EHR, and a second BAA covers Elixir’s own access to PHI.' });
+  assert.match(out.answer, /^Elixir signs a BAA covering its own access to protected health information/);
+  assert.doesNotMatch(out.answer, /second BAA/);
+});

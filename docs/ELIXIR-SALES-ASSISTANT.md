@@ -173,6 +173,8 @@ Round 25 additions. Fit verdicts are handled as a class: any sentence using "fit
 
 Round 26 additions. A trailing fit clause inside a sentence ("…with outcome tracking that fit a 25-clinician group") is cut in place, so the verdict goes even when it sits in the only sentence. A sentence sharing six or more point words with one earlier sentence, at a share of 0.65 or more, counts as a repeat. "Since Salesforce licensing depends on…" reasons are removed.
 
+Round 27 additions. "<Organizations> use Elixir for X" and "<a long subject> fits Elixir’s X" are rewritten to "Elixir supports X" when X is a real point, so a usage or fit claim cannot survive by being the only sentence. "Elixir’s routing engine uses IEP or IFSP status first…" becomes the routing fact. "Elixir can confirm <system> compatibility with your setup" becomes the own-setup confirm line. Word stems match "inquiries" with "inquiry". A reply that would be only the call sentence right after the visitor stated a timeline opens with the timing note. An outcome after a leading "For …," clause is dropped like any outcome sentence; "switching usually means/involves…" is a rollout order; "a second BAA" becomes the BAA fact.
+
 Known limit: a repeat reworded so that it shares fewer than 75% of its point words with one earlier sentence (80% with a whole earlier reply) is not caught. The prompt asks the model not to repeat itself.
 
 ### When the model's reply fails
