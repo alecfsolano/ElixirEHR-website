@@ -25,6 +25,19 @@ export function safeProviderType(value) {
 export const DISCOVERY_URL = 'https://www.elixirehr.com/contact-us/';
 export const MAX_MESSAGES = 24;
 export const MAX_USER_LENGTH = 2000;
+// The human check's signed tokens (api/lib/human-check.mjs) and the reCAPTCHA response token.
+const MAX_SESSION_LENGTH = 600;
+const MAX_RECAPTCHA_LENGTH = 4000;
+/** The response header that carries the visit's session token back to the page. */
+export const SESSION_HEADER = 'X-Assistant-Session';
+
+function cleanProof(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid check.');
+  if (typeof value.recaptcha === 'string' && value.recaptcha && value.recaptcha.length <= MAX_RECAPTCHA_LENGTH) return { recaptcha: value.recaptcha };
+  if (typeof value.challenge === 'string' && value.challenge.length <= MAX_SESSION_LENGTH && typeof value.nonce === 'string' && /^\d{1,20}$/.test(value.nonce)) return { challenge: value.challenge, nonce: value.nonce };
+  throw new Error('Invalid check.');
+}
 export function isExplicitDemoRequest(text) {
   if (/\b(?:no|not)\s+(?:a\s+)?(?:demo|meeting|call)\b|\b(?:don't|do not|don’t|never)\s+(?:want|need|request|book|schedule|arrange|contact)\b/i.test(text)) return false;
   return /\b(?:request|arrange|book|schedule|want|like|need)\b.{0,40}\b(?:demo|meeting|call)\b|\bcontact me\b/i.test(text);
@@ -65,7 +78,10 @@ export function validateChatRequest(body) {
   if (body.skipped !== undefined && (!Array.isArray(body.skipped) || body.skipped.length > fields.length || body.skipped.some((field) => !fields.includes(field)))) throw new Error('Invalid skipped question.');
   if (body.contactPreference !== undefined && !['unknown', 'declined', 'requested'].includes(body.contactPreference)) throw new Error('Invalid contact preference.');
   if (body.providerType !== undefined && body.providerType !== null && !safeProviderType(body.providerType)) throw new Error('Invalid provider type.');
-  return { messages, qualification: cleanFacts(body.qualification, true), skipped: [...new Set(body.skipped ?? [])], sourcePath: safeSourcePath(body.sourcePath), contactPreference: body.contactPreference ?? 'unknown', providerType: safeProviderType(body.providerType) };
+  if (body.session !== undefined && body.session !== null && (typeof body.session !== 'string' || body.session.length > MAX_SESSION_LENGTH)) throw new Error('Please start a new conversation.');
+  const session = typeof body.session === 'string' && body.session ? body.session : null;
+  const humanProof = cleanProof(body.humanProof);
+  return { messages, qualification: cleanFacts(body.qualification, true), skipped: [...new Set(body.skipped ?? [])], sourcePath: safeSourcePath(body.sourcePath), contactPreference: body.contactPreference ?? 'unknown', providerType: safeProviderType(body.providerType), ...(session ? { session } : {}), ...(humanProof ? { humanProof } : {}) };
 }
 
 export function normalizeChatReply(value, sources = []) {

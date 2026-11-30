@@ -698,3 +698,11 @@
     white-space: normal;
   }
 }
+
+/* The quick human check (sales-assistant/HumanCheck.jsx) inside the tailored answer and question box. */
+.humanCheck {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}

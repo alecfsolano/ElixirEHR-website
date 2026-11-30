@@ -63,3 +63,24 @@ test('a reply that is not JSON shows the plain unavailable message, never parser
     await assert.rejects(requestReply(body, { mode: 'hosted', fetchImpl: async () => new Response(text, { status: 200 }) }), { message: 'The assistant is temporarily unavailable. Please try again or use Contact Us.' }, text);
   }
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED
+test('the transport sends the visit session, keeps the answer’s session and turns a 428 into the human check', async () => {
+  const { requestReply: send } = await import('../src/features/sales-assistant/transport.mjs');
+  const { createSessionStore, HumanCheckError } = await import('../src/features/sales-assistant/humanSession.mjs');
+  const { SESSION_HEADER } = await import('../api/shared/contract.mjs');
+  const session = createSessionStore();
+  const body = { messages: [{ role: 'user', content: 'Tell me about billing' }], qualification: {} };
+  const sent = [];
+  const answer = (token) => new Response(JSON.stringify({ answer: 'Billing answer', citations: [], qualification: {}, nextField: null, intent: 'explore' }), { headers: { [SESSION_HEADER]: token } });
+  await send(body, { mode: 'hosted', session, fetchImpl: async (_url, options) => { sent.push(JSON.parse(options.body)); return answer('token-1'); } });
+  assert.equal(sent[0].session, undefined);
+  assert.equal(session.get(), 'token-1');
+  await assert.rejects(
+    send(body, { mode: 'hosted', session, fetchImpl: async (_url, options) => { sent.push(JSON.parse(options.body)); return new Response(JSON.stringify({ code: 'HUMAN_CHECK', error: 'Please confirm.', reason: 'fast', method: 'pow', challenge: 'c-token', bits: 14 }), { status: 428 }); } }),
+    (error) => error instanceof HumanCheckError && error.challenge === 'c-token' && error.bits === 14 && error.reason === 'fast' && error.method === 'pow',
+  );
+  assert.equal(sent[1].session, 'token-1');
+  assert.equal(session.get(), 'token-1', 'a held message leaves the session as it was');
+  await assert.rejects(send(body, { mode: 'hosted', session, fetchImpl: async () => new Response('not json', { status: 428 }) }), /temporarily unavailable/);
+});

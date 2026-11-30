@@ -1,10 +1,11 @@
 // The funnel's inline use of the site assistant: a one-time tailored "Why Elixir" answer and a
 // small question box, both answered by the same /api/chat persona as the floating assistant. It
-// reuses the assistant's conversation state, request builder, transport and per-session message
-// budget, so the persona prompt, the caps and the fallbacks live in one place. Pure: no DOM or
+// reuses the assistant's conversation state, request builder, transport and the visit's session
+// (with its human check), so the persona prompt, the limits and the fallbacks live in one place. Pure: no DOM or
 // window access, so it runs under node --test.
 import { chatRequest, conversationReducer, initialConversation } from '../sales-assistant/conversation.mjs';
 import { requestReply } from '../sales-assistant/transport.mjs';
+import { HumanCheckError } from '../sales-assistant/humanSession.mjs';
 
 // The funnel sits on the Home page; the source path tells the persona where the visitor is.
 export const INLINE_SOURCE_PATH = '/';
@@ -34,25 +35,27 @@ export function inlineAvailable(mode) {
 }
 
 /**
- * Asks one question through the assistant transport, counting it against the shared session
- * budget. Resolves to { status } where status is 'empty', 'off' (assistant switched off),
- * 'limit' (session budget spent; nothing is sent), 'ok' (with `reply`) or 'error' (with
- * `message`). `onStart` runs once the question passes the gates, just before the request goes
- * out. An abort rejects with the AbortError so the caller can ignore it.
+ * Asks one question through the assistant transport with the visit's session store. Resolves to
+ * { status } where status is 'empty', 'off' (assistant switched off), 'check' (the server asks
+ * for the quick human check first; with `check`), 'ok' (with `reply`) or 'error' (with
+ * `message`). `humanProof` resends a question with its passed check. `onStart` runs once the
+ * question passes the gates, just before the request goes out. An abort rejects with the
+ * AbortError so the caller can ignore it.
  */
-export async function askInline({ state, text, mode, budget, signal, fetchImpl, onStart } = {}) {
+export async function askInline({ state, text, mode, session, humanProof, signal, fetchImpl, onStart } = {}) {
   const question = typeof text === 'string' ? text.trim() : '';
   if (!question) return { status: 'empty' };
   if (!inlineAvailable(mode)) return { status: 'off' };
-  if (!budget || budget.exhausted()) return { status: 'limit' };
-  budget.consume();
   onStart?.(question);
   try {
-    const options = fetchImpl ? { mode, signal, fetchImpl } : { mode, signal };
-    const reply = await requestReply(chatRequest(state, question), options);
+    const options = { mode, signal, session, ...(fetchImpl ? { fetchImpl } : {}) };
+    const body = chatRequest(state, question);
+    if (humanProof) body.humanProof = humanProof;
+    const reply = await requestReply(body, options);
     return { status: 'ok', reply };
   } catch (error) {
     if (error?.name === 'AbortError') throw error;
+    if (error instanceof HumanCheckError) return { status: 'check', check: { challenge: error.challenge, bits: error.bits, method: error.method, reason: error.reason } };
     return { status: 'error', message: error?.message || 'The assistant can’t reply right now.' };
   }
 }

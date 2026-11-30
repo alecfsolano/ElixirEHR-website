@@ -36,7 +36,7 @@ export async function runCase(browser, def, { run, distDir, artifactDir, writeTr
     if (event.stage === 'api-response') apiLog[event.req - 1] = { ...apiLog[event.req - 1], status: event.status, headers: event.headers, response: event.body };
     if (event.stage === 'model-request') modelLog.push(event);
   };
-  const server = await startServer({ distDir, env, getScript: () => script, record });
+  const server = await startServer({ distDir, env, getScript: () => script, record, ...(def.human ? { human: def.human } : {}) });
   const base = server.url;
   const contextOptions = { ...VIEWPORTS[def.viewport ?? 'desktop'], serviceWorkers: 'block', ...(def.client ? { extraHTTPHeaders: { 'x-e2e-client': def.client } } : {}) };
   const context = await browser.newContext(contextOptions);

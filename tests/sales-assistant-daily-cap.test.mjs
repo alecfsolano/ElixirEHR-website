@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createChatHandler, DEFAULT_DAILY_CAP, GROQ_DAILY_CAP, workerAzureLimit, workerDailyCap } from '../api/lib/chat-handler.mjs';
+// The human check has its own tests (sales-assistant-human-check.test.mjs); these tests let every message through.
+const ALLOW_ALL = { admit: () => ({ ok: true }), prove: async () => ({ ok: true }), issue: () => '' };
 
 const azureEnv = { ASSISTANT_ENABLED: 'true', AZURE_OPENAI_ENDPOINT: 'https://example.openai.azure.com', AZURE_OPENAI_DEPLOYMENT: 'configured-small-model', AZURE_OPENAI_API_KEY: 'test-only-not-a-real-key' };
 const knowledge = [{ id: 'ehr', status: 'approved', owner: 'Test product owner', reviewedAt: '2026-11-13', title: 'EHR overview', url: 'https://www.elixirehr.com/electronic-health-record/', content: 'Approved test fixture: EHR information for a test organization.' }];
@@ -21,7 +23,7 @@ test('every provider has a per-worker daily cap: Groq fixed at 100, Azure config
 
 test('the Azure daily cap stops model calls once reached and asks the visitor to retry later', async () => {
   let calls = 0;
-  const handler = createChatHandler({ env: { ...azureEnv, ASSISTANT_AZURE_DAILY_CAP: '2' }, knowledge, clientLimiter: openLimiter, fetchImpl: async () => { calls++; return reply(); } });
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env: { ...azureEnv, ASSISTANT_AZURE_DAILY_CAP: '2' }, knowledge, clientLimiter: openLimiter, fetchImpl: async () => { calls++; return reply(); } });
   assert.equal((await handler(body)).status, 200);
   assert.equal((await handler(body)).status, 200);
   const third = await handler(body);
@@ -38,14 +40,14 @@ test('the Azure per-minute and concurrency caps are configurable with the old de
   for (const bad of ['0', '-3', '2.5', 'lots', '', ' ']) assert.equal(workerAzureLimit({ ASSISTANT_AZURE_PER_MINUTE: bad }, 'ASSISTANT_AZURE_PER_MINUTE', 30), 30, `invalid limit ${JSON.stringify(bad)} falls back`);
   // Per minute: 3 allowed, the 4th waits.
   let calls = 0;
-  let handler = createChatHandler({ env: { ...azureEnv, ASSISTANT_AZURE_PER_MINUTE: '3' }, knowledge, clientLimiter: openLimiter, fetchImpl: async () => { calls++; return reply(); } });
+  let handler = createChatHandler({ humanCheck: ALLOW_ALL, env: { ...azureEnv, ASSISTANT_AZURE_PER_MINUTE: '3' }, knowledge, clientLimiter: openLimiter, fetchImpl: async () => { calls++; return reply(); } });
   for (let n = 0; n < 3; n++) assert.equal((await handler(body)).status, 200);
   assert.equal((await handler(body)).status, 429);
   assert.equal(calls, 3);
   // Concurrency: with 6 allowed, 6 slow turns run at once and the 7th waits.
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
-  handler = createChatHandler({ env: { ...azureEnv, ASSISTANT_AZURE_CONCURRENT: '6' }, knowledge, clientLimiter: openLimiter, fetchImpl: async () => { await gate; return reply(); } });
+  handler = createChatHandler({ humanCheck: ALLOW_ALL, env: { ...azureEnv, ASSISTANT_AZURE_CONCURRENT: '6' }, knowledge, clientLimiter: openLimiter, fetchImpl: async () => { await gate; return reply(); } });
   const running = Array.from({ length: 6 }, () => handler(body));
   const seventh = await handler(body);
   assert.equal(seventh.status, 429);

@@ -9,10 +9,11 @@
 // - Conversation and server/model outcomes run on desktop only: the widget's logic does not depend
 //   on the viewport; mobile gets the entry, CTA, keyboard and accessibility cases instead.
 // - Each model outcome at message 1 and message 3 (the page state differs: no reply yet vs the
-//   discovery card recommended). "After the cap" no request is made at all, whatever the model
-//   would do, so it is one case (conv/cap-12-messages) rather than one per outcome.
+//   discovery card recommended). There is no hard message cap: the human check (group 'human')
+//   holds a message for a quick check after the first four, or when a reply comes back at machine
+//   speed, and other cases run with the check relaxed (server.mjs RELAXED_HUMAN_CHECK).
 // - The per-minute and concurrency caps use Groq (the tested production provider, 4/min, 1 at a
-//   time); cases that need more than 4 messages a minute (the 12-message cap, long history, the
+//   time); cases that need more than 4 messages a minute (the human check, long history, the
 //   per-visitor limit) use Azure (30/min), since those limits do not depend on the provider.
 // - The in-chat lead/review form is off in a production build (LeadReview is unreachable), so it is
 //   one case asserting it is absent; the site's Contact Us Web-to-Lead form is exercised instead.
@@ -24,7 +25,15 @@ import { providerTypes } from '../../src/features/provider-funnel/funnelData.mjs
 import { DISCOVERY_URL, MARKUP_PATTERN } from './harness.mjs';
 import { outcome as o, defaultAnswer } from './fake-model.mjs';
 
-const BUDGET_KEY = 'elixir-assistant-visitor-messages';
+const SESSION_KEY = 'elixir-assistant-session';
+// The visit's turn count from its signed session token (api/lib/human-check.mjs); 0 when there is none.
+const sessionTurn = (t) => t.page.evaluate((key) => {
+  const token = sessionStorage.getItem(key);
+  if (!token) return 0;
+  const payload = token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+  return JSON.parse(atob(payload)).turn;
+}, SESSION_KEY);
+const HUMAN_CHECK_HEADING = 'Quick check before Fitz replies';
 const BH = '/behavioral-health-ehr/';
 // The production model settings with dummy keys: Azure OpenAI first, then the two Groq models.
 const PROD_ENV = {
@@ -254,46 +263,81 @@ export function makeCases({ root, distDir }) {
     t.assert.match(shown.card, /See how this would work for you/);
     t.assert.equal(await t.dialog().locator('section[aria-labelledby="elixir-discovery-heading"] a').getAttribute('href'), DISCOVERY_URL);
   } });
-  add({ id: 'conv/cap-12-messages-then-13th', group: 'conversation', provider: 'azure', timeout: 90000, async run(t) {
+  add({ id: 'human/check-after-4-then-verify-and-keep-going', group: 'human', provider: 'azure', human: { fastReplyMs: 0 }, allowStatuses: [428], timeout: 90000, async run(t) {
     await t.goto(BH); await t.open();
-    for (let n = 1; n <= 12; n++) {
+    for (let n = 1; n <= 4; n++) {
       const shown = await t.send(`Message ${n}: tell me about scheduling`);
       t.assert.equal(shown.error, '', `message ${n} answered`);
-      // A sourced answer ends with the next qualifying question on its own line; the body is the reply itself.
-      const [replyBody, ...rest] = shown.last.text.split('\n\n');
-      t.assert.equal(replyBody, defaultAnswer(n), `message ${n} shows its own reply`);
-      t.assert.ok(rest.length <= 1 && rest.every((line) => /\?$/.test(line)), `message ${n} ends with at most one question`);
+      t.assert.equal(shown.last.text.split('\n\n')[0], defaultAnswer(n), `message ${n} shows its own reply`);
     }
-    t.assert.equal(t.apiCount(), 12);
-    t.assert.equal(await t.composer().isDisabled(), true, 'the composer is disabled at the cap');
-    t.assert.equal(await t.composer().getAttribute('placeholder'), 'Message limit reached for this visit');
-    t.assert.equal(await t.sendButton().isDisabled(), true);
-    const shown = await t.shown();
-    t.assert.match(shown.card, /Let’s continue with our team/);
-    t.assert.equal(await t.page.evaluate((key) => sessionStorage.getItem(key), BUDGET_KEY), '12');
-    // 13th attempt: Enter in the disabled field, and the Start over path.
-    await t.composer().press('Enter', { timeout: 1000 }).catch(() => {});
-    await t.dialog().getByRole('button', { name: 'Start over', exact: true }).click();
-    t.assert.equal(await t.composer().isDisabled(), true, 'Start over does not reset the cap');
-    await t.page.reload({ waitUntil: 'domcontentloaded' });
-    await t.launcher().waitFor();
-    await t.launcher().click();
-    await t.dialog().waitFor({ state: 'visible' });
-    t.assert.equal(await t.composer().isDisabled(), true, 'the cap survives a reload');
-    t.assert.match((await t.shown()).card, /Let’s continue with our team/, 'the limit card is shown after a reload');
-    await t.sleep(500);
-    t.assert.equal(t.apiCount(), 12, 'no request after the cap');
+    await t.send('Message 5: tell me about scheduling');
+    const check = t.dialog().getByRole('region', { name: HUMAN_CHECK_HEADING, exact: true });
+    await check.waitFor({ timeout: 10000 });
+    t.assert.equal(t.apiLog[4].status, 428, 'the fifth message is held for the check');
+    t.assert.equal(t.modelLog.length, 4, 'no model call for the held message');
+    t.assert.equal((await t.shown()).last.text, 'Message 5: tell me about scheduling', 'the held message stays in the conversation');
+    t.assert.equal(await t.sendButton().isDisabled(), true, 'nothing else is sent until the check passes');
+    t.assert.equal(await t.composer().getAttribute('placeholder'), 'Complete the quick check above to send');
+    t.assertNoLeak(await check.innerText(), 'human check');
+    await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
+    const answered = await t.settle({ timeout: 20000 });
+    await check.waitFor({ state: 'detached', timeout: 10000 });
+    t.assert.equal(answered.last.speaker, 'Fitz');
+    t.assert.equal(answered.last.text.split('\n\n')[0], defaultAnswer(5), 'the held message is answered once the check passes');
+    t.assert.equal(answered.messages.filter((m) => m.text === 'Message 5: tell me about scheduling').length, 1, 'the held message is not duplicated');
+    for (let n = 6; n <= 14; n++) t.assert.equal((await t.send(`Message ${n}: tell me about scheduling`)).error, '', `message ${n} answered after the check (no hard cap)`);
+    t.assert.equal(await t.composer().isDisabled(), false);
+    t.assert.equal(await sessionTurn(t), 14);
   } });
-  add({ id: 'conv/cap-12th-message-fails', group: 'conversation', provider: 'azure', allowStatuses: [503], timeout: 90000,
-    script: (c) => (c.req === 12 ? o.http(500, { error: { message: 'boom' } }) : null),
+  add({ id: 'human/instant-reply-is-checked', group: 'human', provider: 'azure', human: {}, allowStatuses: [428], timeout: 60000, async run(t) {
+    await t.goto(BH); await t.open();
+    await t.send('First question about intake');
+    // Sent at machine speed, within a couple of seconds of the answer.
+    await t.send('Second question about intake');
+    const check = t.dialog().getByRole('region', { name: HUMAN_CHECK_HEADING, exact: true });
+    await check.waitFor({ timeout: 10000 });
+    t.assert.equal(t.apiLog[1].response.reason, 'fast');
+    await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
+    const answered = await t.settle({ timeout: 20000 });
+    await check.waitFor({ state: 'detached', timeout: 10000 });
+    t.assert.equal(answered.last.text.split('\n\n')[0], defaultAnswer(2));
+    // A visitor who passed is not held again for a quick reply.
+    t.assert.equal((await t.send('Third question about intake')).error, '');
+    t.assert.equal(await check.count(), 0);
+  } });
+  add({ id: 'human/reading-pace-is-never-checked', group: 'human', provider: 'azure', human: {}, timeout: 60000, async run(t) {
+    await t.goto(BH); await t.open();
+    for (let n = 1; n <= 4; n++) {
+      if (n > 1) await t.sleep(2300);
+      t.assert.equal((await t.send(`Question ${n} about billing`)).error, '');
+    }
+    t.assert.equal(t.apiLog.filter((entry) => entry.status === 428).length, 0, 'a visitor who reads each answer is not checked in the first four messages');
+  } });
+  add({ id: 'human/start-over-and-reload-keep-the-count', group: 'human', provider: 'azure', human: { fastReplyMs: 0 }, allowStatuses: [428], timeout: 60000, async run(t) {
+    await t.goto(BH); await t.open();
+    await t.send('First'); await t.send('Second');
+    await t.dialog().getByRole('button', { name: 'Start over', exact: true }).click();
+    await t.send('Third');
+    await t.page.reload({ waitUntil: 'domcontentloaded' });
+    await t.launcher().waitFor(); await t.launcher().click(); await t.dialog().waitFor({ state: 'visible' });
+    await t.send('Fourth');
+    await t.send('Fifth');
+    await t.dialog().getByRole('region', { name: HUMAN_CHECK_HEADING, exact: true }).waitFor({ timeout: 10000 });
+    t.assert.equal(t.apiLog.at(-1).response.reason, 'count', 'Start over and a reload do not reset the visit count');
+  } });
+  add({ id: 'human/check-then-model-failure-offers-retry', group: 'human', provider: 'azure', human: { fastReplyMs: 0, checkAfter: 1 }, allowStatuses: [428, 503], timeout: 60000,
+    script: (c) => (c.req === 3 ? o.http(500, { error: { message: 'boom' } }) : null),
     async run(t) {
       await t.goto(BH); await t.open();
-      for (let n = 1; n <= 11; n++) await t.send(`Message ${n} about scheduling`);
-      const shown = await t.send('Message 12 about scheduling');
-      await t.assertAnswerOrNextStep(shown);
-      t.assert.notEqual(shown.error, '');
-      t.assert.equal(await t.dialog().getByRole('button', { name: 'Try again', exact: true }).count(), 0, 'no Try again once the cap is spent');
-      t.assert.match(shown.card, /Let’s continue with our team/);
+      await t.send('First about scheduling');
+      await t.send('Second about scheduling');
+      const check = t.dialog().getByRole('region', { name: HUMAN_CHECK_HEADING, exact: true });
+      await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
+      const failed = await t.settle({ timeout: 20000 });
+      t.assert.notEqual(failed.error, '', 'the model failure after a passed check is shown');
+      t.assert.equal(await t.dialog().getByRole('button', { name: 'Try again', exact: true }).count(), 1, 'Try again is offered (there is no cap to spend)');
+      const retried = await (async () => { await t.dialog().getByRole('button', { name: 'Try again', exact: true }).click(); return t.settle(); })();
+      t.assert.equal(retried.error, '', 'the retry is covered by the passed check');
     } });
   add({ id: 'conv/qualify-continue', group: 'conversation', script: (c) => (c.req === 1 ? o.good({ nextField: 'organizationType' }) : null), async run(t) {
     await t.goto(BH); await t.open();
@@ -485,7 +529,7 @@ export function makeCases({ root, distDir }) {
     await t.launcher().waitFor(); await t.launcher().click(); await t.dialog().waitFor({ state: 'visible' });
     const shown = await t.shown();
     t.assert.equal(shown.messages.length, 1, 'a reload starts a fresh conversation (documented: page memory only)');
-    t.assert.equal(await t.page.evaluate((key) => sessionStorage.getItem(key), BUDGET_KEY), '2', 'the session budget survives a reload');
+    t.assert.equal(await sessionTurn(t), 2, 'the visit session survives a reload');
     await t.assertAnswerOrNextStep(await t.send('Third'));
   } });
   add({ id: 'conv/reload-while-pending', group: 'conversation', script: (c) => (c.req === 1 ? o.delay(2500) : null), async run(t) {
@@ -523,7 +567,7 @@ export function makeCases({ root, distDir }) {
     await t.send('First'); await t.send('Second');
     await t.dialog().getByRole('button', { name: 'Start over', exact: true }).click();
     t.assert.equal((await t.shown()).messages.length, 1);
-    t.assert.equal(await t.page.evaluate((key) => sessionStorage.getItem(key), BUDGET_KEY), '2', 'Start over keeps the budget');
+    t.assert.equal(await sessionTurn(t), 2, 'Start over keeps the visit session');
     await t.assertAnswerOrNextStep(await t.send('Third'));
     t.assert.equal(t.apiLog[2].request.messages.length, 2, 'the new conversation does not carry the old turns');
   } });
@@ -618,13 +662,37 @@ export function makeCases({ root, distDir }) {
     const results = await Promise.all(pages.map((target) => t.settle({ target })));
     results.forEach((shown, i) => t.assert.equal(shown.error, '', `visitor ${i + 1} of 3 concurrent visitors was answered (saw: ${shown.error})`));
   } });
-  add({ id: 'caps/session-budget-shared-with-funnel', group: 'caps', async run(t) {
+  add({ id: 'human/check-shared-with-funnel', group: 'human', human: { fastReplyMs: 0 }, allowStatuses: [428], timeout: 60000, async run(t) {
+    const type = providerTypes[0];
     await t.goto('/');
-    await t.page.evaluate((key) => sessionStorage.setItem(key, '11'), BUDGET_KEY);
-    await t.open();
-    const shown = await t.send('Last allowed question');
-    t.assert.equal(shown.error, '');
-    t.assert.equal(await t.composer().isDisabled(), true, 'the 12th message (counting other site uses) reaches the cap');
+    await t.page.getByRole('list', { name: 'Provider types', exact: true }).getByRole('button', { name: new RegExp(`^${type.label}`) }).click();
+    const stage = t.page.getByRole('region', { name: `${type.label} presentation`, exact: true });
+    await stage.getByRole('button', { name: 'What are you looking for?', exact: true }).click();
+    await stage.getByRole('button', { name: type.needs[0].label, exact: true }).click();
+    await stage.getByRole('button', { name: 'Next', exact: true }).click();
+    await stage.getByRole('button', { name: 'Tailor this to my practice with Fitz', exact: true }).click();
+    await stage.getByRole('region', { name: 'Tailored answer from Fitz', exact: true }).getByText(defaultAnswer(1), { exact: false }).waitFor({ timeout: 15000 });
+    await stage.getByRole('button', { name: 'Next', exact: true }).click();
+    const log = stage.getByRole('log', { name: 'Your questions and answers', exact: true });
+    for (const n of [2, 3, 4]) {
+      await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).fill(`Funnel question ${n}`);
+      await stage.getByRole('button', { name: 'Ask', exact: true }).click();
+      await log.getByText(defaultAnswer(n), { exact: false }).waitFor({ timeout: 15000 });
+    }
+    await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).fill('Funnel question 5');
+    await stage.getByRole('button', { name: 'Ask', exact: true }).click();
+    const check = stage.getByRole('region', { name: HUMAN_CHECK_HEADING, exact: true });
+    await check.waitFor({ timeout: 10000 });
+    t.assert.equal(await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).count(), 0, 'the box waits for the check');
+    await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
+    await log.getByText(defaultAnswer(5), { exact: false }).waitFor({ timeout: 20000 });
+    t.assert.equal(await log.getByText('Funnel question 5', { exact: true }).count(), 1, 'the held question is asked once');
+    t.assert.equal(await sessionTurn(t), 5, 'the funnel uses the visit session');
+    // The modal continues the same visit: covered by the pass, no new check.
+    await stage.getByRole('button', { name: 'Ask Fitz a question', exact: true }).click();
+    await t.dialog().waitFor({ state: 'visible' });
+    t.assert.equal((await t.send('Modal question 6')).error, '');
+    t.assert.equal(await t.dialog().getByRole('region', { name: HUMAN_CHECK_HEADING, exact: true }).count(), 0);
   } });
 
   // 7. Calls to action.
@@ -671,7 +739,7 @@ export function makeCases({ root, distDir }) {
       await stage.getByRole('button', { name: 'Ask', exact: true }).click();
       const log = stage.getByRole('log', { name: 'Your questions and answers', exact: true });
       await log.getByText(defaultAnswer(2), { exact: false }).waitFor({ timeout: 15000 });
-      t.assert.equal(await t.page.evaluate((key) => sessionStorage.getItem(key), BUDGET_KEY), '2');
+      t.assert.equal(await sessionTurn(t), 2, 'the funnel and the modal share the visit session');
       await stage.getByRole('button', { name: 'Ask Fitz a question', exact: true }).click();
       await t.dialog().waitFor({ state: 'visible' });
       const greeting = (await t.shown()).messages[0].text;

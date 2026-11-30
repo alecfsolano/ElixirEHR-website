@@ -7,9 +7,12 @@ import { reviewKnowledge } from '../api/lib/review-knowledge.mjs';
 import { clientAddress, clientAddressSource, createClientLimiter } from '../api/lib/client-limit.mjs';
 import { DISCOVERY_URL, PROVIDER_TYPES, validateChatRequest } from '../api/shared/contract.mjs';
 import { chatRequest, conversationReducer, initialConversation, buildLeadDescription, welcomeFor, WELCOME } from '../src/features/sales-assistant/conversation.mjs';
-import { createSessionBudget, discoveryCta, MAX_VISITOR_MESSAGES } from '../src/features/sales-assistant/discovery.mjs';
+import { discoveryCta } from '../src/features/sales-assistant/discovery.mjs';
+import { createSessionStore } from '../src/features/sales-assistant/humanSession.mjs';
 import { OPEN_ASSISTANT_EVENT, PROVIDER_TYPE_IDS, listenForOpenAssistant, openAssistant, parseOpenAssistantDetail } from '../src/features/sales-assistant/openAssistant.mjs';
 import { resolveAssistantMode } from '../src/features/sales-assistant/transport.mjs';
+// The human check has its own tests (sales-assistant-human-check.test.mjs); these tests let every message through.
+const ALLOW_ALL = { admit: () => ({ ok: true }), prove: async () => ({ ok: true }), issue: () => '' };
 
 const env = { ASSISTANT_ENABLED: 'true', AZURE_OPENAI_ENDPOINT: 'https://example.openai.azure.com', AZURE_OPENAI_DEPLOYMENT: 'configured-small-model', AZURE_OPENAI_API_KEY: 'test-only-not-a-real-key' };
 const modelReply = (reply = {}) => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'A grounded answer.', citationIds: [], qualification: {}, nextField: null, intent: 'explore', ...reply }) } }] }));
@@ -60,7 +63,7 @@ test('retrieval finds the topic, uses page context and falls back to grounded ov
 
 test('the persona asks one question at a time, steers to a discovery call and carries page context', async () => {
   let outgoing;
-  const handler = createChatHandler({ env, fetchImpl: async (_url, options) => { outgoing = JSON.parse(options.body); return modelReply({ citationIds: ['platform-overview'] }); } });
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, fetchImpl: async (_url, options) => { outgoing = JSON.parse(options.body); return modelReply({ citationIds: ['platform-overview'] }); } });
   const result = await handler(ask('hi', { providerType: 'cybhi' }));
   assert.equal(result.status, 200);
   const instructions = outgoing.messages[0].content;
@@ -94,7 +97,7 @@ test('client addresses come from the verified forwarded hop and ignore client-su
 
 test('a client cannot get a fresh bucket by sending its own x-azure-clientip', async () => {
   let calls = 0;
-  const handler = createChatHandler({ env, clientLimiter: createClientLimiter({ limit: 2 }), fetchImpl: async () => { calls++; return modelReply(); } });
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, clientLimiter: createClientLimiter({ limit: 2 }), fetchImpl: async () => { calls++; return modelReply(); } });
   const body = ask('Tell me about your EHR templates');
   const results = [];
   for (let i = 1; i <= 4; i++) results.push((await handler(body, { headers: { 'x-azure-clientip': `203.0.113.${i}`, 'x-forwarded-for': '198.51.100.7:5000, 198.51.100.200:443' } })).status);
@@ -122,7 +125,7 @@ test('per-client limiter is bounded, windowed and does not count rejected calls'
 
 test('the API returns a sanitized 429 once one client exceeds its share, while others continue', async () => {
   let calls = 0;
-  const handler = createChatHandler({ env, clientLimiter: createClientLimiter({ limit: 2 }), fetchImpl: async () => { calls++; return modelReply(); } });
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, clientLimiter: createClientLimiter({ limit: 2 }), fetchImpl: async () => { calls++; return modelReply(); } });
   const from = (ip) => ({ headers: { 'x-forwarded-for': `${ip}, 198.51.100.200:443` } });
   const body = ask('Tell me about your EHR templates');
   assert.equal((await handler(body, from('203.0.113.1'))).status, 200);
@@ -153,25 +156,23 @@ test('discovery CTA is always available and escalates on intent, depth, failure 
   const failed = conversationReducer(conversationReducer(initialConversation('/'), { type: 'request', id: 1, text: 'Hello' }), { type: 'failure', id: 1, error: 'The assistant is busy.' });
   assert.equal(discoveryCta(failed).tone, 'fallback');
   assert.equal(discoveryCta(initialConversation('/'), { mode: 'off' }).tone, 'fallback');
-  assert.equal(discoveryCta(state, { capReached: true }).tone, 'limit');
-  assert.match(discoveryCta(state, { capReached: true }).text, /limit/);
   const declined = conversationReducer(state, { type: 'decline' });
   assert.equal(discoveryCta(declined).tone, 'available');
 });
 
-test('session message cap survives restarts and storage failures', () => {
+test('the visit session survives a new widget instance and storage failures, and ignores bad tokens', () => {
   const store = new Map();
   const storage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
-  const budget = createSessionBudget({ storage });
-  assert.equal(MAX_VISITOR_MESSAGES, 12);
-  for (let n = 0; n < 12; n++) { assert.equal(budget.exhausted(), false); budget.consume(); }
-  assert.equal(budget.exhausted(), true);
-  assert.equal(createSessionBudget({ storage }).remaining(), 0, 'a new widget instance in the same session keeps the count');
-  const broken = createSessionBudget({ storage: { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } }, cap: 2 });
-  broken.consume(); broken.consume();
-  assert.equal(broken.exhausted(), true);
-  const tampered = createSessionBudget({ storage: { getItem: () => 'garbage', setItem() {} }, cap: 1 });
-  assert.equal(tampered.remaining(), 1);
+  const session = createSessionStore({ storage });
+  assert.equal(session.get(), '');
+  session.set('token-1');
+  assert.equal(createSessionStore({ storage }).get(), 'token-1', 'a new widget instance in the same visit keeps the session');
+  session.set('');
+  session.set('x'.repeat(601));
+  assert.equal(session.get(), 'token-1', 'empty and oversized tokens are ignored');
+  const broken = createSessionStore({ storage: { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } } });
+  broken.set('token-2');
+  assert.equal(broken.get(), 'token-2', 'the in-memory copy carries the visit when storage is blocked');
 });
 
 test('page context from the open event tailors the greeting, the request and the recap', () => {
@@ -230,7 +231,7 @@ test('a call the per-worker cap turns away does not use up the visitor allowance
   let release;
   const pending = new Promise((resolve) => { release = resolve; });
   const groqEnv = { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: 'test-only-not-a-real-key', GROQ_MODEL: 'test-model' };
-  const handler = createChatHandler({ env: groqEnv, clientLimiter: spy, fetchImpl: async () => { await pending; return modelReply(); } });
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env: groqEnv, clientLimiter: spy, fetchImpl: async () => { await pending; return modelReply(); } });
   const from = { headers: { 'x-azure-clientip': '203.0.113.5' } };
   // Groq serves three visitors at once per worker; the fourth is turned away as busy.
   const first = [1, 2, 3].map(() => handler(ask('Tell me about your EHR templates'), from));
@@ -259,7 +260,7 @@ test('the client address source is configurable', async () => {
   assert.equal(clientAddressSource(undefined), 'auto');
 
   // The source setting reaches the handler: with `off` one address is never limited per client.
-  const offHandler = createChatHandler({ env: { ...env, ASSISTANT_CLIENT_ADDRESS_SOURCE: 'off' }, clientLimiter: createClientLimiter({ limit: 1 }), fetchImpl: async () => modelReply() });
+  const offHandler = createChatHandler({ humanCheck: ALLOW_ALL, env: { ...env, ASSISTANT_CLIENT_ADDRESS_SOURCE: 'off' }, clientLimiter: createClientLimiter({ limit: 1 }), fetchImpl: async () => modelReply() });
   for (let i = 0; i < 3; i++) assert.equal((await offHandler(ask('Tell me about your EHR templates'), { headers })).status, 200);
 
 });

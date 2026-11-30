@@ -1,8 +1,9 @@
-import { validateChatRequest } from '../shared/contract.mjs';
+import { SESSION_HEADER, validateChatRequest } from '../shared/contract.mjs';
 import { approvedKnowledge, fallbackKnowledge, retrieveKnowledge } from './knowledge.mjs';
 import { reviewKnowledge } from './review-knowledge.mjs';
 import { createHostedModel, ModelRateLimitError } from './hosted-model.mjs';
 import { clientAddress, clientAddressSource, createClientLimiter } from './client-limit.mjs';
+import { createHumanCheck } from './human-check.mjs';
 
 const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const failure = (status, code, error) => ({ status, headers, body: { code, error } });
@@ -32,7 +33,12 @@ export function workerDailyCap(env = {}) {
   return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_DAILY_CAP;
 }
 
-export function createChatHandler({ env = process.env, fetchImpl = fetch, knowledge, clientLimiter = createClientLimiter() } = {}) {
+/** The visit's human check from the environment (see human-check.mjs). */
+export function humanCheckFromEnv(env = {}, options = {}) {
+  return createHumanCheck({ secret: env.ASSISTANT_SESSION_SECRET, recaptchaSecret: String(env.ASSISTANT_RECAPTCHA_SECRET ?? '').trim(), ...options });
+}
+
+export function createChatHandler({ env = process.env, fetchImpl = fetch, knowledge, clientLimiter = createClientLimiter(), humanCheck = humanCheckFromEnv(env) } = {}) {
   const review = env.ASSISTANT_KNOWLEDGE_MODE === 'review' && env.ASSISTANT_REVIEW_ENVIRONMENT === 'latest';
   const entries = knowledge ?? (review ? reviewKnowledge : approvedKnowledge);
   const addressSource = clientAddressSource(env.ASSISTANT_CLIENT_ADDRESS_SOURCE);
@@ -69,6 +75,16 @@ export function createChatHandler({ env = process.env, fetchImpl = fetch, knowle
       if (JSON.stringify(body).length > 32000) return failure(413, 'MESSAGE_TOO_LARGE', 'Please shorten your message and try again.');
       request = validateChatRequest(body);
     } catch { return failure(400, 'INVALID_MESSAGE', 'Please shorten your message or start a new conversation.'); }
+    // The human check that replaces a hard message cap: a reply within a couple of seconds of the last
+    // answer, or a visit past its first few messages, is answered once the visitor confirms they are a person.
+    // Checked before the limits below, so a message held for the check uses up no allowance.
+    const userCount = request.messages.filter((message) => message.role === 'user').length;
+    const verdict = request.humanProof ? await humanCheck.prove({ session: request.session, userCount, proof: request.humanProof }) : humanCheck.admit({ session: request.session, userCount });
+    if (!verdict.ok) {
+      const error = verdict.reason === 'failed' ? 'That check didn’t go through. Please try it again.' : 'Please confirm you’re a person to continue the chat.';
+      return { status: 428, headers, body: { code: 'HUMAN_CHECK', error, reason: verdict.reason, method: verdict.method, challenge: verdict.challenge, bits: verdict.bits } };
+    }
+    const withSession = (responseHeaders) => { const token = humanCheck.issue(verdict); return token ? { ...responseHeaders, [SESSION_HEADER]: token } : responseHeaders; };
     let model;
     try { model = createHostedModel({ env, fetchImpl }); }
     catch { return failure(503, 'ASSISTANT_UNAVAILABLE', 'The assistant is temporarily unavailable. Please try Contact Us.'); }
@@ -76,7 +92,7 @@ export function createChatHandler({ env = process.env, fetchImpl = fetch, knowle
     const sources = retrieveKnowledge(request.messages, entries, { review, providerType: request.providerType });
     // A small grounded context keeps greetings and qualification-only turns conversational.
     if (!sources.length && knowledge === undefined) sources.push(...(review ? [reviewKnowledge[0]] : fallbackKnowledge(entries, { providerType: request.providerType })));
-    if (!sources.length) return { status: 200, headers, body: { answer: 'I don’t have reviewed information to answer that question. You can ask about another topic or request a conversation with our team.', citations: [], qualification: {}, nextField: null, intent: 'explore' } };
+    if (!sources.length) return { status: 200, headers: withSession(headers), body: { answer: 'I don’t have reviewed information to answer that question. You can ask about another topic or request a conversation with our team.', citations: [], qualification: {}, nextField: null, intent: 'explore' } };
     // Coarse, per-worker protection only; deployment-level distributed abuse controls are a release gate.
     // Checked before the per-client limit, so a call the worker turns away does not use up the visitor's allowance.
     if (Date.now() - windowStart >= 60000) { windowStart = Date.now(); admissions = 0; }
@@ -98,7 +114,7 @@ export function createChatHandler({ env = process.env, fetchImpl = fetch, knowle
     let answeredBy = 'primary';
     try {
       const reply = await model.complete(request, sources, { onAttemptFailed: (reason) => failedAttempts.push(reason), onModel: (label) => { answeredBy = label; }, allowProvider, onProviderUsed });
-      return { status: 200, headers: { ...diagnostic('X-Assistant-Recovered'), 'X-Assistant-Model': answeredBy }, body: reply };
+      return { status: 200, headers: withSession({ ...diagnostic('X-Assistant-Recovered'), 'X-Assistant-Model': answeredBy }), body: reply };
     }
     catch (error) {
       if (error instanceof ModelRateLimitError) return { ...failure(429, 'PLEASE_WAIT', 'The assistant has reached its request limit. Please wait and try again.'), headers: { ...headers, 'Retry-After': error.retryAfter } };

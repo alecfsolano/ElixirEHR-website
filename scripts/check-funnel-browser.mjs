@@ -1,7 +1,7 @@
 // Deterministic browser check of the Home page provider funnel: every provider type, every step,
 // the discovery-call link on each step, the one-time tailored answer and the inline question box
-// against a mocked same-origin /api/chat (no model call, no cost), the error and session-limit
-// fallbacks, and the assistant-off fallback.
+// against a mocked same-origin /api/chat (no model call, no cost), the error fallback, the quick
+// human check (a mocked 428, solved in the page), and the assistant-off fallback.
 //
 // By default it starts two local Vite dev servers itself (hosted mode and off mode, headless, no
 // window) and stops them by their own process ids. Set FUNNEL_TEST_URL and FUNNEL_OFF_TEST_URL to
@@ -14,7 +14,6 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DISCOVERY_CALL_URL, FUNNEL_STEPS, providerTypes } from '../src/features/provider-funnel/funnelData.mjs';
 import { composeAssistantPrompt } from '../src/features/provider-funnel/funnelLogic.mjs';
-import { MAX_VISITOR_MESSAGES, SESSION_BUDGET_KEY } from '../src/features/sales-assistant/discovery.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE_PATH ? pathToFileURL(process.env.PLAYWRIGHT_MODULE_PATH).href : 'playwright');
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -52,9 +51,10 @@ const answerFor = (body) => {
     : `Inline answer for ${body.providerType}: ${last}`;
 };
 
-async function newPage(browser, base, { mockStatus = 200, budgetUsed = 0 } = {}) {
+// `humanCheck` holds every question without a proof with the server's 428, as the real API does after
+// the first few messages.
+async function newPage(browser, base, { mockStatus = 200, humanCheck = false } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
-  if (budgetUsed) await context.addInitScript(([key, value]) => window.sessionStorage.setItem(key, value), [SESSION_BUDGET_KEY, String(budgetUsed)]);
   const page = await context.newPage();
   const errors = [];
   const chat = [];
@@ -63,8 +63,9 @@ async function newPage(browser, base, { mockStatus = 200, budgetUsed = 0 } = {})
   await page.route(`${base}/api/chat`, async (route) => {
     const body = route.request().postDataJSON();
     chat.push(body);
+    if (humanCheck && !body.humanProof) return route.fulfill({ status: 428, contentType: 'application/json', body: JSON.stringify({ code: 'HUMAN_CHECK', error: 'Please confirm you’re a person to continue the chat.', reason: 'count', method: 'pow', challenge: `mock-challenge-${chat.length}`, bits: 8 }) });
     if (mockStatus !== 200) return route.fulfill({ status: mockStatus, contentType: 'application/json', body: JSON.stringify({ code: 'ASSISTANT_UNAVAILABLE', error: 'unavailable' }) });
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ answer: answerFor(body), citations: [{ id: 'ehr', title: 'EHR overview', url: 'https://www.elixirehr.com/electronic-health-record/' }], qualification: {}, nextField: null, intent: 'explore' }) });
+    return route.fulfill({ contentType: 'application/json', headers: { 'X-Assistant-Session': `mock-session-${chat.length}` }, body: JSON.stringify({ answer: answerFor(body), citations: [{ id: 'ehr', title: 'EHR overview', url: 'https://www.elixirehr.com/electronic-health-record/' }], qualification: {}, nextField: null, intent: 'explore' }) });
   });
   await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: 'Reject Non-Essential', exact: true }).click();
@@ -134,7 +135,7 @@ try {
     assert.equal(chat[1].messages.at(-1).content, question);
     assert.equal(chat[1].messages.at(-3).content, composeAssistantPrompt(type.id, [need.id]), `${type.id}: the question carries the tailored exchange as context`);
     assert.equal(await log.getByText('Tailored answer for', { exact: false }).count(), 0, `${type.id}: the question log does not repeat the tailored answer`);
-    assert.equal(await page.evaluate((key) => window.sessionStorage.getItem(key), SESSION_BUDGET_KEY), '2', `${type.id}: both calls count against the session cap`);
+    assert.equal(chat[1].session, 'mock-session-1', `${type.id}: the question carries the visit session from the tailored answer`);
     await stage.getByRole('button', { name: 'Back', exact: true }).click();
     await tailored.getByText(`Tailored answer for ${type.id}:`, { exact: false }).waitFor();
     assert.equal(chat.length, 2, `${type.id}: returning to Why Elixir does not resend`);
@@ -167,22 +168,31 @@ try {
     await context.close();
   }
 
-  // 3. Hosted mode, session cap already spent: nothing is sent; the discovery link takes over.
+  // 3. Hosted mode, the server asks for the quick human check: the question is held, the visitor
+  // clicks to verify, and the same question is answered (no hard limit, no duplicate).
   {
     const type = providerTypes[2];
-    const { context, page, errors, chat } = await newPage(browser, hostedBase, { budgetUsed: MAX_VISITOR_MESSAGES });
+    const { context, page, errors, chat } = await newPage(browser, hostedBase, { humanCheck: true });
     const stage = await chooseType(page, type);
     await next(stage, 0);
     await next(stage, 1);
     await stage.getByRole('button', { name: 'Tailor this to my practice with Fitz', exact: true }).click();
-    await stage.getByText(/reached this visit’s limit/).waitFor();
-    assert.equal(await stage.getByRole('button', { name: /Tailor this|Try the tailored/ }).count(), 0);
+    const check = stage.getByRole('region', { name: 'Quick check before Fitz replies', exact: true });
+    await check.waitFor();
+    await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
+    await stage.getByRole('region', { name: 'Tailored answer from Fitz', exact: true }).waitFor();
+    assert.equal(chat.length, 2);
+    assert.equal(chat[1].messages.at(-1).content, chat[0].messages.at(-1).content, 'the held prompt is the one resent');
+    assert.match(chat[1].humanProof.nonce, /^\d+$/);
     await next(stage, 2);
     await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).fill('One more question');
     await stage.getByRole('button', { name: 'Ask', exact: true }).click();
-    await stage.getByText(/reached this visit’s limit/).waitFor();
-    assert.equal(await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).count(), 0, 'the question box closes at the limit');
-    assert.equal(chat.length, 0);
+    await check.waitFor();
+    assert.equal(await stage.getByLabel('Ask Fitz a question about your practice', { exact: true }).count(), 0, 'the question box waits for the check');
+    await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
+    await stage.getByText('Inline answer for', { exact: false }).waitFor();
+    assert.equal(await stage.getByRole('log', { name: 'Your questions and answers', exact: true }).getByText('One more question', { exact: true }).count(), 1);
+    assert.equal(chat.length, 4);
     assert.deepEqual(errors, []);
     await context.close();
   }
@@ -211,7 +221,7 @@ try {
     await context.close();
   }
 
-  console.log(`PASS: ${providerTypes.length} provider types x ${FUNNEL_STEPS.length} steps in hosted (mocked /api/chat) and off mode; discovery link on every step; tailored answer sent once; inline Q&A with context; error and session-limit fallbacks; zero unmocked requests.`);
+  console.log(`PASS: ${providerTypes.length} provider types x ${FUNNEL_STEPS.length} steps in hosted (mocked /api/chat) and off mode; discovery link on every step; tailored answer sent once; inline Q&A with context; error fallback; human check; zero unmocked requests.`);
 } finally {
   await browser.close();
   stopServers();

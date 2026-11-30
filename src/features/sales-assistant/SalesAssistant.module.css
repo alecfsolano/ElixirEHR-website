@@ -98,3 +98,7 @@
   .attention { animation: none; }
   .launcher, .launcher:hover { transition: none; transform: none; }
 }
+/* The quick human check (HumanCheck.jsx) reuses the tailoring card's frame. */
+.checkHeading { font-size: 15px; line-height: 1.4; color: var(--color-heading); }
+.checkText { font-size: 13px; line-height: 1.55; }
+.qualify > .secondary { align-self: flex-start; }

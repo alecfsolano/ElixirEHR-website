@@ -9,7 +9,7 @@
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { createChatHandler } from '../../api/lib/chat-handler.mjs';
+import { createChatHandler, humanCheckFromEnv } from '../../api/lib/chat-handler.mjs';
 import { createFakeModel, requestScope } from './fake-model.mjs';
 
 const TYPES = {
@@ -31,9 +31,14 @@ async function isFile(file) {
   try { return (await stat(file)).isFile(); } catch { return false; }
 }
 
-export async function startServer({ distDir, env, getScript, record = () => {} }) {
+// The human check (api/lib/human-check.mjs) runs with production timings only in the cases that test
+// it (`human: {}`); elsewhere a browser driven at machine speed would trip it on every message, so those
+// cases admit every message (its unit tests and the human-check cases cover it).
+export const RELAXED_HUMAN_CHECK = { checkAfter: Number.MAX_SAFE_INTEGER, fastReplyMs: 0 };
+
+export async function startServer({ distDir, env, getScript, record = () => {}, human = RELAXED_HUMAN_CHECK }) {
   const fetchImpl = createFakeModel({ getScript, record });
-  const handler = createChatHandler({ env, fetchImpl });
+  const handler = createChatHandler({ env, fetchImpl, humanCheck: humanCheckFromEnv(env, human) });
   let apiRequests = 0;
   const root = path.resolve(distDir);
 

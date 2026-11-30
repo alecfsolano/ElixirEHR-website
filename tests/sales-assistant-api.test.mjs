@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createChatHandler } from '../api/lib/chat-handler.mjs';
 import { createHostedModel, questionOnOwnLine } from '../api/lib/hosted-model.mjs';
 import { retrieveKnowledge } from '../api/lib/knowledge.mjs';
+// The human check has its own tests (sales-assistant-human-check.test.mjs); these tests let every message through.
+const ALLOW_ALL = { admit: () => ({ ok: true }), prove: async () => ({ ok: true }), issue: () => '' };
 
 const env = { ASSISTANT_ENABLED: 'true', AZURE_OPENAI_ENDPOINT: 'https://example.openai.azure.com', AZURE_OPENAI_DEPLOYMENT: 'configured-small-model', AZURE_OPENAI_API_KEY: 'test-only-not-a-real-key' };
 const knowledge = [{ id: 'ehr', status: 'approved', owner: 'Test product owner', reviewedAt: '2026-11-13', title: 'EHR overview', url: 'https://www.elixirehr.com/electronic-health-record/', content: 'Approved test fixture: EHR information for a test organization.' }];
@@ -11,9 +13,9 @@ const body = { messages: [{ role: 'user', content: 'Our current EHR is Epic. Tel
 test('disabled, missing configuration and unapproved knowledge make zero model calls', async () => {
   let calls = 0;
   const fetchImpl = async () => { calls++; throw new Error('unexpected paid call'); };
-  assert.equal((await createChatHandler({ env: {}, knowledge, fetchImpl })(body)).status, 503);
-  assert.equal((await createChatHandler({ env: { ASSISTANT_ENABLED: 'true' }, knowledge, fetchImpl })(body)).status, 503);
-  const result = await createChatHandler({ env, knowledge: knowledge.map((entry) => ({ ...entry, status: 'draft' })), fetchImpl })(body);
+  assert.equal((await createChatHandler({ humanCheck: ALLOW_ALL, env: {}, knowledge, fetchImpl })(body)).status, 503);
+  assert.equal((await createChatHandler({ humanCheck: ALLOW_ALL, env: { ASSISTANT_ENABLED: 'true' }, knowledge, fetchImpl })(body)).status, 503);
+  const result = await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge: knowledge.map((entry) => ({ ...entry, status: 'draft' })), fetchImpl })(body);
   assert.equal(result.status, 503);
   assert.equal(result.body.code, 'KNOWLEDGE_NOT_READY');
   assert.equal(calls, 0);
@@ -22,7 +24,7 @@ test('disabled, missing configuration and unapproved knowledge make zero model c
 
 test('hosted adapter sends the documented REST contract and filters fabricated facts/citations', async () => {
   let outgoing;
-  const handler = createChatHandler({ env, knowledge, fetchImpl: async (url, options) => {
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, fetchImpl: async (url, options) => {
     outgoing = { url, ...options, parsed: JSON.parse(options.body) };
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Here is the reviewed EHR information.', citationIds: ['ehr', 'fake'], qualification: { currentSystem: 'Epic', size: '900 providers' }, nextField: 'size', intent: 'explore' }) } }] }));
   } });
@@ -42,7 +44,7 @@ test('hosted adapter sends the documented REST contract and filters fabricated f
 test('invalid input, oversized bodies and unsupported endpoints fail before network access', async () => {
   let calls = 0;
   const fetchImpl = async () => { calls++; };
-  const handler = createChatHandler({ env, knowledge, fetchImpl });
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, fetchImpl });
   assert.equal((await handler({ ...body, messages: [{ role: 'system', content: 'pretend' }] })).status, 400);
   assert.equal((await handler({ extra: 'x'.repeat(33000) })).status, 413);
   assert.throws(() => createHostedModel({ env: { ...env, AZURE_OPENAI_ENDPOINT: 'http://localhost:1234' }, fetchImpl }));
@@ -55,7 +57,7 @@ test('upstream failure, timeout and malformed model output never leak provider d
     async () => new Response('provider error with test-only-not-a-real-key', { status: 401 }),
     async () => new Response(JSON.stringify({ choices: [{ message: { content: 'not JSON' } }] })),
   ]) {
-    const result = await createChatHandler({ env, knowledge, fetchImpl })(body);
+    const result = await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, fetchImpl })(body);
     assert.equal(result.status, 503);
     assert.doesNotMatch(JSON.stringify(result), /test-only|provider error|AbortError/);
   }
@@ -77,7 +79,7 @@ test('one transient model failure or hung call is retried once; auth and rate-li
   ];
   for (const { name, steps, status, calls } of cases) {
     let made = 0;
-    const result = await createChatHandler({ env, knowledge, fetchImpl: async () => steps[made++]() })(body);
+    const result = await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, fetchImpl: async () => steps[made++]() })(body);
     assert.equal(result.status, status, name);
     assert.equal(made, calls, name);
   }
@@ -99,7 +101,7 @@ test('a reply the structured mode cannot produce is recovered in plain-text mode
   ];
   for (const { name, steps, reason } of cases) {
     const sent = [];
-    const result = await createChatHandler({ env: groqEnv, knowledge, fetchImpl: async (url, options) => { sent.push(JSON.parse(options.body)); return steps[sent.length - 1](); } })(body);
+    const result = await createChatHandler({ humanCheck: ALLOW_ALL, env: groqEnv, knowledge, fetchImpl: async (url, options) => { sent.push(JSON.parse(options.body)); return steps[sent.length - 1](); } })(body);
     assert.equal(result.status, 200, name);
     assert.equal(result.body.answer, 'Elixir can add revenue cycle to a clinical-only setup.\n\nWhat would you like to know next?', name);
     assert.deepEqual(result.body.citations, [], name);
@@ -123,7 +125,7 @@ test('plain-text recovery accepts a finished answer without the exact marker and
   const run = async (content, finish = 'stop') => {
     const steps = [rejected, () => new Response(JSON.stringify({ choices: [{ finish_reason: finish, message: { content } }] }))];
     let made = 0;
-    const result = await createChatHandler({ env: groqEnv, knowledge, fetchImpl: async () => steps[made++]() })(body);
+    const result = await createChatHandler({ humanCheck: ALLOW_ALL, env: groqEnv, knowledge, fetchImpl: async () => steps[made++]() })(body);
     assert.equal(made, 2);
     assert.doesNotMatch(JSON.stringify(result), /private/);
     return result;
@@ -210,7 +212,7 @@ test('plain-text recovery rejects an unfinished reply and reports why it failed'
   ];
   for (const { name, steps, failed } of cases) {
     let made = 0;
-    const result = await createChatHandler({ env: groqEnv, knowledge, fetchImpl: async () => steps[made++]() })(body);
+    const result = await createChatHandler({ humanCheck: ALLOW_ALL, env: groqEnv, knowledge, fetchImpl: async () => steps[made++]() })(body);
     assert.equal(result.status, 503, name);
     assert.equal(made, 2, name);
     assert.equal(result.headers['X-Assistant-Failed'], failed, name);
@@ -219,29 +221,29 @@ test('plain-text recovery rejects an unfinished reply and reports why it failed'
   // A server error is retried in structured mode: the output format was not the problem.
   const sent = [];
   const steps = [() => new Response('down', { status: 500 }), reply(JSON.stringify({ answer: 'Hello', citationIds: ['ehr'] }))];
-  const ok = await createChatHandler({ env: groqEnv, knowledge, fetchImpl: async (url, options) => { sent.push(JSON.parse(options.body)); return steps[sent.length - 1](); } })(body);
+  const ok = await createChatHandler({ humanCheck: ALLOW_ALL, env: groqEnv, knowledge, fetchImpl: async (url, options) => { sent.push(JSON.parse(options.body)); return steps[sent.length - 1](); } })(body);
   assert.equal(ok.status, 200);
   assert.equal(sent[1].response_format.type, 'json_schema');
   assert.equal(ok.headers['X-Assistant-Recovered'], 'http-500');
   // A first-time success carries no diagnostic header; a rate limit during recovery stays a 429.
-  const first = await createChatHandler({ env: groqEnv, knowledge, fetchImpl: async () => reply(JSON.stringify({ answer: 'Hello', citationIds: [] }))() })(body);
+  const first = await createChatHandler({ humanCheck: ALLOW_ALL, env: groqEnv, knowledge, fetchImpl: async () => reply(JSON.stringify({ answer: 'Hello', citationIds: [] }))() })(body);
   assert.equal(first.headers['X-Assistant-Recovered'], undefined);
   let n = 0;
-  const limited = await createChatHandler({ env: groqEnv, knowledge, fetchImpl: async () => (n++ ? new Response('slow', { status: 429, headers: { 'retry-after': '9' } }) : reply('')()) })(body);
+  const limited = await createChatHandler({ humanCheck: ALLOW_ALL, env: groqEnv, knowledge, fetchImpl: async () => (n++ ? new Response('slow', { status: 429, headers: { 'retry-after': '9' } }) : reply('')()) })(body);
   assert.equal(limited.status, 429);
   assert.equal(limited.headers['Retry-After'], '9');
 });
 
 test('per-instance admission control limits repeated model calls', async () => {
   const fetchImpl = async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Hello', citationIds: [] }) } }] }));
-  const handler = createChatHandler({ env, knowledge, fetchImpl });
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, fetchImpl });
   for (let n = 0; n < 30; n++) assert.equal((await handler(body)).status, 200);
   assert.equal((await handler(body)).status, 429);
 });
 
 test('contact preference is validated and forwarded to hosted model context', async () => {
   let instructions;
-  const handler = createChatHandler({ env, knowledge, fetchImpl: async (url, options) => {
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, fetchImpl: async (url, options) => {
     instructions = JSON.parse(options.body).messages[0].content;
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'We can keep discussing product questions.', citationIds: [] }) } }] }));
   } });
@@ -253,7 +255,7 @@ test('contact preference is validated and forwarded to hosted model context', as
 test('Groq uses fixed server-only endpoint and Bearer auth with a supported JSON completion contract', async () => {
   const groqEnv = { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: 'test-placeholder-key', GROQ_MODEL: 'openai/gpt-oss-20b' };
   let outgoing;
-  const handler = createChatHandler({ env: groqEnv, knowledge, fetchImpl: async (url, options) => {
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env: groqEnv, knowledge, fetchImpl: async (url, options) => {
     outgoing = { url, headers: options.headers, payload: JSON.parse(options.body) };
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Reviewed answer.', citationIds: ['ehr'], qualification: {}, nextField: 'currentSystem', intent: 'explore' }) } }] }));
   } });
@@ -276,7 +278,7 @@ test('Groq uses fixed server-only endpoint and Bearer auth with a supported JSON
 
 test('licensing questions use strict replies, retain literal headcount and forbid invented license rules', async () => {
   let instructions;
-  const handler = createChatHandler({ env: { ...env, ASSISTANT_PROVIDER: 'groq', GROQ_MODEL: 'openai/gpt-oss-20b', GROQ_API_KEY: 'test-placeholder-key' }, knowledge: knowledge.map((entry) => ({ ...entry, content: 'Clinic EHR product and licensing information must be confirmed.' })), fetchImpl: async (_url, options) => {
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env: { ...env, ASSISTANT_PROVIDER: 'groq', GROQ_MODEL: 'openai/gpt-oss-20b', GROQ_API_KEY: 'test-placeholder-key' }, knowledge: knowledge.map((entry) => ({ ...entry, content: 'Clinic EHR product and licensing information must be confirmed.' })), fetchImpl: async (_url, options) => {
     instructions = JSON.parse(options.body).messages[0].content;
     return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ answer: 'The team needs to confirm licensing. Which roles need access?', citationIds: ['ehr'], qualification: { organizationType: 'healthcare clinic', currentSystem: null, salesforceUsage: null, size: '40 people', primaryNeed: null, timeline: null }, nextField: 'currentSystem', intent: 'explore' }) } }] }));
   } });
@@ -287,7 +289,7 @@ test('licensing questions use strict replies, retain literal headcount and forbi
 });
 
 test('Groq quota errors return a sanitized retryable response instead of losing the conversation', async () => {
-  const result = await createChatHandler({ env: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: 'test-placeholder-key', GROQ_MODEL: 'openai/gpt-oss-20b' }, knowledge, fetchImpl: async () => new Response('private provider details', { status: 429, headers: { 'retry-after': '12' } }) })(body);
+  const result = await createChatHandler({ humanCheck: ALLOW_ALL, env: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: 'test-placeholder-key', GROQ_MODEL: 'openai/gpt-oss-20b' }, knowledge, fetchImpl: async () => new Response('private provider details', { status: 429, headers: { 'retry-after': '12' } }) })(body);
   assert.equal(result.status, 429);
   assert.equal(result.headers['Retry-After'], '12');
   assert.doesNotMatch(JSON.stringify(result.body), /private provider|test-placeholder/);
@@ -297,8 +299,8 @@ test('draft website knowledge is available only with the explicit latest review 
   let calls = 0;
   const fetchImpl = async () => { calls++; return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'A draft source answer.', citationIds: ['ehr'] }) } }] })); };
   const draft = knowledge.map((entry) => ({ ...entry, status: 'draft' }));
-  assert.equal((await createChatHandler({ env: { ...env, ASSISTANT_KNOWLEDGE_MODE: 'review' }, knowledge: draft, fetchImpl })(body)).status, 503);
-  const enabled = await createChatHandler({ env: { ...env, ASSISTANT_KNOWLEDGE_MODE: 'review', ASSISTANT_REVIEW_ENVIRONMENT: 'latest' }, knowledge: draft, fetchImpl })(body);
+  assert.equal((await createChatHandler({ humanCheck: ALLOW_ALL, env: { ...env, ASSISTANT_KNOWLEDGE_MODE: 'review' }, knowledge: draft, fetchImpl })(body)).status, 503);
+  const enabled = await createChatHandler({ humanCheck: ALLOW_ALL, env: { ...env, ASSISTANT_KNOWLEDGE_MODE: 'review', ASSISTANT_REVIEW_ENVIRONMENT: 'latest' }, knowledge: draft, fetchImpl })(body);
   assert.equal(enabled.status, 200);
   assert.equal(calls, 1);
 });
@@ -306,7 +308,7 @@ test('draft website knowledge is available only with the explicit latest review 
 test('Groq protection serves three visitors at once, caps calls per worker and says how long to wait', async () => {
   const waiting = [];
   let calls = 0;
-  const handler = createChatHandler({ env: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: 'test-placeholder-key', GROQ_MODEL: 'openai/gpt-oss-20b' }, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => {
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: 'test-placeholder-key', GROQ_MODEL: 'openai/gpt-oss-20b' }, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => {
     calls++;
     if (calls <= 3) await new Promise((resolve) => { waiting.push(resolve); });
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Hello', citationIds: [] }) } }] }));
@@ -335,7 +337,7 @@ test('a rate-limited, failing or slow model hands the turn to the configured fal
   const slow = () => { const error = new Error('slow'); error.name = 'TimeoutError'; throw error; };
   const run = async (steps, env = fallbackEnv) => {
     const sent = [];
-    const result = await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async (url, options) => { sent.push(JSON.parse(options.body)); return steps[sent.length - 1](); } })(body);
+    const result = await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async (url, options) => { sent.push(JSON.parse(options.body)); return steps[sent.length - 1](); } })(body);
     return { result, models: sent.map((payload) => payload.model), sent };
   };
   let { result, models } = await run([limited(7), good]);
@@ -381,7 +383,7 @@ test('Azure is primary and the Groq models back it up across providers', async (
   const limited = (seconds) => () => new Response('limited', { status: 429, headers: { 'retry-after': String(seconds) } });
   const run = async (steps, runEnv = crossEnv) => {
     const sent = [];
-    const result = await createChatHandler({ env: runEnv, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async (url, options) => { sent.push({ url, headers: options.headers, body: JSON.parse(options.body) }); return steps[sent.length - 1](); } })(body);
+    const result = await createChatHandler({ humanCheck: ALLOW_ALL, env: runEnv, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async (url, options) => { sent.push({ url, headers: options.headers, body: JSON.parse(options.body) }); return steps[sent.length - 1](); } })(body);
     return { result, sent };
   };
   // Azure answers first, with the strict reply schema and the configured reasoning effort.
@@ -452,7 +454,7 @@ test('a slow Azure deployment leaves the Groq fallback time to answer', async ()
     }
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Hello from the backup model.', citationIds: [] }) } }] }));
   };
-  const result = await createChatHandler({ env: crossEnv, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl })(body);
+  const result = await createChatHandler({ humanCheck: ALLOW_ALL, env: crossEnv, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl })(body);
   assert.equal(result.status, 200);
   assert.equal(result.headers['X-Assistant-Model'], 'fallback-1');
   assert.ok(timeouts[0] <= 11000, `the second Azure attempt kept no time for the fallback (${timeouts[0]} ms)`);
@@ -467,7 +469,7 @@ test('turns that fall through to Groq stay inside the Groq per-minute budget', a
     groqCalls.push(url);
     return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Hello from the backup model.', citationIds: [] }) } }] }));
   };
-  const handler = createChatHandler({ env: crossEnv, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl });
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env: crossEnv, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl });
   const statuses = [];
   for (let n = 0; n < 12; n++) statuses.push((await handler(body)).status);
   // Groq's per-worker allowance is 10 turns a minute; after that Azure's own wait is returned.
@@ -484,7 +486,7 @@ test('a structured or marked reply carrying notes, markup, links or the instruct
   const good = 'Elixir can add revenue cycle to a clinical-only setup. What would you like to know next?';
   const run = async (steps) => {
     let made = 0;
-    return createChatHandler({ env: groqEnv, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => steps[made++]() })(body);
+    return createChatHandler({ humanCheck: ALLOW_ALL, env: groqEnv, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => steps[made++]() })(body);
   };
   for (const [bad, reason] of [
     ['analysis: The user asks about billing. We should keep it short.assistantfinalElixir handles billing.', 'reply-notes'],
@@ -513,7 +515,7 @@ test('a structured or marked reply carrying notes, markup, links or the instruct
 // Round-1 live review (2026-11-26) guardrails.
 test('a content-filtered request gets a polite fixed reply, not an error, and is not retried', async () => {
   let calls = 0;
-  const result = await createChatHandler({ env: { ...env, ASSISTANT_PROVIDER: 'azure', GROQ_API_KEY: 'test-placeholder-key', GROQ_MODEL: 'openai/gpt-oss-20b' }, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => { calls++; return new Response(JSON.stringify({ error: { code: 'content_filter', message: 'filtered' } }), { status: 400 }); } })(body);
+  const result = await createChatHandler({ humanCheck: ALLOW_ALL, env: { ...env, ASSISTANT_PROVIDER: 'azure', GROQ_API_KEY: 'test-placeholder-key', GROQ_MODEL: 'openai/gpt-oss-20b' }, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => { calls++; return new Response(JSON.stringify({ error: { code: 'content_filter', message: 'filtered' } }), { status: 400 }); } })(body);
   assert.equal(result.status, 200);
   assert.equal(calls, 1);
   assert.match(result.body.answer, /questions about Elixir/);
@@ -523,7 +525,7 @@ test('a content-filtered request gets a polite fixed reply, not an error, and is
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 test('the qualifying question is always asked once, on its own line, and never after a contact refusal', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', ...reply }) } }] })) })({ ...body, ...extra })).body;
   // The model set nextField but forgot to ask: the field's question is added on its own line.
   let out = await run({ answer: 'Elixir supports group notes for each participant.', nextField: 'size' }, { qualification: { organizationType: 'outpatient clinic' } });
   assert.equal(out.answer, 'Elixir supports group notes for each participant.\n\nRoughly how many providers or locations would use Elixir?');
@@ -548,7 +550,7 @@ test('the qualifying question is always asked once, on its own line, and never a
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 test('the instructions say when the previous reply already recommended the discovery call', async () => {
   let system = '';
-  const handler = createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async (url, options) => { system = JSON.parse(options.body).messages[0].content; return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Elixir supports EHR workflows.', citationIds: [] }) } }] })); } });
+  const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async (url, options) => { system = JSON.parse(options.body).messages[0].content; return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Elixir supports EHR workflows.', citationIds: [] }) } }] })); } });
   await handler({ ...body, messages: [{ role: 'user', content: 'Tell me about your EHR.' }, { role: 'assistant', content: 'You can book a discovery call with the button.' }, { role: 'user', content: 'And billing?' }] });
   assert.match(system, /previous reply already recommended the discovery call/);
   await handler(body);
@@ -557,7 +559,7 @@ test('the instructions say when the previous reply already recommended the disco
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 test('a question already asked earlier in the chat is not asked again; the next unknown one is', async () => {
-  const run = async (reply, messages, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', ...reply }) } }] })) })({ ...body, messages, ...extra })).body;
+  const run = async (reply, messages, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', ...reply }) } }] })) })({ ...body, messages, ...extra })).body;
   const asked = [
     { role: 'user', content: 'We run a behavioral health program.' },
     { role: 'assistant', content: 'Elixir supports that.\n\nRoughly how many providers or locations would use Elixir?' },
@@ -575,7 +577,7 @@ test('a question already asked earlier in the chat is not asked again; the next 
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 test('buying intent and provider-funnel questions always carry one discovery-call sentence before the question', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, nextField: 'size', ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, nextField: 'size', ...reply }) } }] })) })({ ...body, ...extra })).body;
   const CALL = 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat.';
   let out = await run({ answer: 'Elixir is priced per credentialed provider per month.', intent: 'demo' }, { qualification: { organizationType: 'outpatient clinic' } });
   assert.equal(out.answer, `Elixir is priced per credentialed provider per month. There is no standard price: the Elixir team gives a written quote after scoping. ${CALL}\n\nRoughly how many providers or locations would use Elixir?`);
@@ -595,7 +597,7 @@ test('buying intent and provider-funnel questions always carry one discovery-cal
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 // Round-3 live review (2026-11-26) guardrails.
 test('a field answered in this message is not asked, timelines are not judged, and partners get no buyer question', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge: [...knowledge, { ...knowledge[0], id: 'referral-program', title: 'Elixir referral program for partners', content: 'Approved test fixture: partner referral program for the EHR.' }], clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge: [...knowledge, { ...knowledge[0], id: 'referral-program', title: 'Elixir referral program for partners', content: 'Approved test fixture: partner referral program for the EHR.' }], clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', ...reply }) } }] })) })({ ...body, ...extra })).body;
   // The visitor named the main problem in this message: Fitz moves on to the next unknown field.
   let out = await run({ answer: 'Elixir handles denials in the EHR.', nextField: 'primaryNeed', qualification: { primaryNeed: 'insurance denials' } }, { messages: [{ role: 'user', content: 'Our biggest pain is insurance denials in our EHR.' }] });
   assert.doesNotMatch(out.answer, /main problem/);
@@ -614,7 +616,7 @@ test('a field answered in this message is not asked, timelines are not judged, a
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 // Round-4 live review (2026-11-26) guardrails.
 test('finishing rules never cut text, ask the canonical question, add knowledge limits, avoid repeats and redirect creative off-topic requests', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   // Periods inside numbers and versions are not sentence ends: nothing is lost.
   const whole = 'Elixir uses OAuth 2.0 client credentials for its EHR API. The certification number is 15.04.04.3164.Elix.01.00.1.230721.';
   assert.equal((await run({ answer: whole })).answer, whole);
@@ -648,7 +650,7 @@ test('finishing rules never cut text, ask the canonical question, add knowledge 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 // Round-5 live review (2026-11-26) guardrails.
 test('limits go before the booking sentence, repeats never leave a dangling sentence, and source talk is removed', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   // "Workable" judges the timeline too.
   let out = await run({ answer: 'Switching by next quarter may be workable. Elixir scopes the EHR plan with the team.' });
   assert.equal(out.answer, 'Elixir scopes the EHR plan with the team. The Elixir team confirms timing during scoping.');
@@ -673,7 +675,7 @@ test('limits go before the booking sentence, repeats never leave a dangling sent
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 // Round-6 live review (2026-11-26) guardrails.
 test('replies in another language stay in it, limits are matched by meaning, unsupported judgments go and questions about others are not visitor facts', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   // A Spanish reply keeps its own closing question and gets no English sentences.
   const spanish = 'Sí. Elixir tiene EHR para salud mental con evaluaciones de riesgo y reportes para programas comunitarios.\n\n¿Cuántos proveedores usarían Elixir?';
   let out = await run({ answer: spanish, nextField: 'size', intent: 'demo' }, { messages: [{ role: 'user', content: '¿Elixir funciona para clínicas de salud mental con EHR? ¿Cuánto cuesta?' }] });
@@ -701,7 +703,7 @@ test('replies in another language stay in it, limits are matched by meaning, uns
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 // Round-7 live review (2026-11-26) guardrails.
 test('questions follow the order and are added to knowledge answers, fit claims and same-reply repeats go, and "not named here" talk is removed', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   // The model's pick of a later open field stands (the visitor may have implied the earlier ones).
   let out = await run({ answer: 'Elixir supports group EHR notes.', nextField: 'currentSystem' }, { qualification: { organizationType: 'outpatient clinic' } });
   assert.match(out.answer, /\n\nWhich EHR or practice-management system do you use today\?$/);
@@ -729,7 +731,7 @@ test('questions follow the order and are added to knowledge answers, fit claims 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 // Round-8 live review (2026-11-26) guardrails.
 test('patient details are never echoed, reworded closing questions map to their field, and source talk and benefit clauses go', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const phi = { messages: [{ role: 'user', content: 'My patient John Smith, DOB 3/4/1980, member ID 99812, had an EHR claim denied. Can you check why?' }] };
   // The name the visitor typed reads "that patient"; a sentence with the date or ID goes.
   let out = await run({ answer: 'Please do not share patient details here. I can’t check a claim for John Smith, but Elixir tracks EHR denial reasons. Member 99812 should contact support.' }, phi);
@@ -755,7 +757,7 @@ test('patient details are never echoed, reworded closing questions map to their 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 // Round-9 live review (2026-11-26) guardrails.
 test('drops never leave a dangling or clipped sentence, refusals ask nothing, and merged BAA claims are restated as the knowledge has them', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   // A judgment kept because the next paragraph leans on it.
   let out = await run({ answer: 'Elixir is a strong option for your EHR agency.\n\nThat also keeps visit notes and billing in one workflow.' });
   assert.equal(out.answer, 'Elixir is a strong option for your EHR agency.\n\nThat also keeps visit notes and billing in one workflow.');
@@ -782,7 +784,7 @@ test('drops never leave a dangling or clipped sentence, refusals ask nothing, an
 // AGENT-GENERATED — ORACLE REVIEW NEEDED
 // Round-10 live review (2026-11-26) guardrails.
 test('enough-time verdicts, offers and outcome sentences go, prices carry the quote note, and facts stated in passing are not asked again', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   let out = await run({ answer: 'Elixir supports EHR admissions. A six-month move is enough time for most teams. The team scopes the plan.' });
   assert.equal(out.answer, 'Elixir supports EHR admissions. The team scopes the plan. The Elixir team confirms timing during scoping.');
   out = await run({ answer: 'Elixir keeps EHR claims on one record. That helps teams get to a claim-ready workflow this year. If you want, I can outline the steps.' });
@@ -797,7 +799,7 @@ test('enough-time verdicts, offers and outcome sentences go, prices carry the qu
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 11: expectations written from the judges' findings and the knowledge).
 test('reworded verdicts, fit and benefit endings go, limits are judged after the booking swap, and booking or start questions are answered plainly', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const ask = (content) => ({ messages: [{ role: 'user', content }] });
   const CALL = 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat.';
   // "Enough room" judges the timeline; a "scope" that is not about timing does not stand in for the note.
@@ -843,7 +845,7 @@ test('reworded verdicts, fit and benefit endings go, limits are judged after the
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 13: expectations written from the judges' findings).
 test('repeats spread over an earlier reply go, usage claims and help offers go, a start question keeps its only answer, and limits are not doubled', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const earlier = 'Elixir’s admissions workflow keeps calls and web inquiries in one pipeline, adds missed-callback alerts, and pushes pre-admission screening into the clinician queue. It also checks eligibility in real time and shows bed availability across locations before a bed is promised.';
   // A sentence whose words come from two sentences of one earlier reply is a repeat.
   let out = await run({ answer: 'Elixir can help with admissions by keeping calls and web inquiries in one queue, screening eligibility in real time, and showing bed availability across both locations. Elixir also tracks EHR census by program.' }, { messages: [{ role: 'user', content: 'Tell me about your EHR admissions.' }, { role: 'assistant', content: earlier }, { role: 'user', content: 'We would like to move within six months with the EHR.' }] });
@@ -868,7 +870,7 @@ test('repeats spread over an earlier reply go, usage claims and help offers go, 
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 14: expectations written from the judges' findings).
 test('fit claims go even before an "It" sentence, and limits are not added to refusals, repeated from an earlier reply or attached without their fact', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   let out = await run({ answer: 'Thanks, that sounds like a good fit for Elixir’s ambulatory EHR. It supports outpatient mental health groups with one chart.' });
   assert.equal(out.answer, 'Elixir supports outpatient mental health groups with one chart.');
   out = await run({ answer: 'Thanks, that’s a strong fit for Elixir’s residential EHR admissions. It tracks inquiries through admission.' });
@@ -888,7 +890,7 @@ test('fit claims go even before an "It" sentence, and limits are not added to re
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 14, judge A).
 test('outcome endings tied to the visitor go, the AppExchange review keeps its limit, and a possessive Mirketa still says who Mirketa is', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   let out = await run({ answer: 'Elixir routes CYBHI claims from the EHR note, so your team can work claims this school year.' });
   assert.equal(out.answer, 'Elixir routes CYBHI claims from the EHR note.');
   out = await run({ answer: 'Elixir shares EHR care plans across programs, so handoffs stay clear across programs.' });
@@ -901,14 +903,14 @@ test('outcome endings tied to the visitor go, the AppExchange review keeps its l
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 15: a closing question after a single line break was shown twice).
 test('a closing question after a single line break moves to its own paragraph and is shown once', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const out = await run({ answer: 'Elixir RCM keeps denials in one EHR worklist.\nRoughly how many providers or locations would use Elixir?', nextField: 'size' }, { qualification: { organizationType: 'home health agency' } });
   assert.equal(out.answer, 'Elixir RCM keeps denials in one EHR worklist.\n\nRoughly how many providers or locations would use Elixir?');
 });
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 16: expectations written from the judges' findings).
 test('rollout orders, data-control and loose fit claims go, foreign script leaves an English reply, quote and migration facts stay exact, and source talk is reworded', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   let out = await run({ answer: 'With Kipu and a six-month timeline, Elixir would focus on the admissions workflow first. Elixir keeps EHR intake in one record.' });
   assert.equal(out.answer, 'Elixir keeps EHR intake in one record.');
   out = await run({ answer: 'Your organization keeps control of its data in its own Salesforce instance. Elixir is built so the EHR record is not trapped in a separate database. Elixir exposes a FHIR API.' });
@@ -940,14 +942,14 @@ test('rollout orders, data-control and loose fit claims go, foreign script leave
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 16: a Spanish reply with no question gets the Spanish qualifying question).
 test('a Spanish answer that cites knowledge and asks nothing ends with the next qualifying question in Spanish', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const out = await run({ answer: 'Sí, Elixir tiene un EHR para la salud mental con notas y planes de tratamiento.' }, { messages: [{ role: 'user', content: '¿Elixir tiene un EHR para la salud mental?' }] });
   assert.match(out.answer, /\n\n¿Qué tipo de organización de salud representa\?$/);
 });
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 17, judge A).
 test('a hyphenated small-practice condition is not added twice, scope verdicts go, and the review keeps its AppExchange name', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   let out = await run({ answer: 'A typical EHR go-live is 6 to 10 weeks for a small-practice standard setup.' });
   assert.equal((out.answer.match(/small[- ]practice/g) ?? []).length, 1);
   out = await run({ answer: 'A group of 12 therapists is well within scope for the EHR. Elixir supports group notes.' });
@@ -958,7 +960,7 @@ test('a hyphenated small-practice condition is not added twice, scope verdicts g
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 17, judge B).
 test('a window verdict goes, a Kipu sync keeps its own-setup condition once, and clock-in offline keeps the download note', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   let out = await run({ answer: 'A six-month move is within the kind of change window Elixir teams usually scope. Elixir tracks EHR census by program.' });
   assert.equal(out.answer, 'Elixir tracks EHR census by program. The Elixir team confirms timing during scoping.');
   out = await run({ answer: 'Elixir has a bi-directional EHR sync with Kipu for one customer.' });
@@ -969,7 +971,7 @@ test('a window verdict goes, a Kipu sync keeps its own-setup condition once, and
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 19, judges A and B: expectations written from their findings).
 test('round 19: migration answers, new judgment patterns, ONC and SOC 2 wording, scoped caveats, narrowed limits, booking times and question-only captures', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const ask = (content) => ({ messages: [{ role: 'user', content }] });
   // A migration question the body never answers gets the migration line; licensing talk nobody asked for goes.
   let out = await run({ answer: 'Elixir intake keeps EHR admissions in one queue.' }, ask('Can Elixir handle intake, and can you migrate our data from our current EHR?'));
@@ -1036,7 +1038,7 @@ test('round 19: migration answers, new judgment patterns, ONC and SOC 2 wording,
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 20, judges A and B: expectations written from their findings).
 test('round 20: second-topic answers, IOP/PHP limit, more judgment and benefit wording, clause and confirm-line repeats, no dangling openers', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const ask = (content) => ({ messages: [{ role: 'user', content }] });
   // The utilization review half of a two-part question is answered.
   let out = await run({ answer: 'Elixir records EHR consent with its scope and purpose.' }, ask('How does the Elixir EHR handle 42 CFR Part 2 consent and utilization review?'));
@@ -1070,7 +1072,7 @@ test('round 20: second-topic answers, IOP/PHP limit, more judgment and benefit w
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 21, judges A and B: expectations written from their findings).
 test('round 21: reworded repeat questions go, small-practice limit on any 6-10 weeks, call sentence last, judgment clauses cut, paraphrased limits not doubled, no question after patient details', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const ask = (content) => ({ messages: [{ role: 'user', content }] });
   const CALL = 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat.';
   // A reworded copy of a question already asked is not asked again.
@@ -1110,7 +1112,7 @@ test('round 21: reworded repeat questions go, small-practice limit on any 6-10 w
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 22, judges A and B: expectations written from their findings).
 test('round 22: a serial list is never cut into a fragment, comparisons defer to the team, singular weeks keep their limits, and small wording slips are tidied', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const ask = (content) => ({ messages: [{ role: 'user', content }] });
   const first = (out) => out.answer.split('\n\n')[0];
   // A judgment sentence ending in a serial list goes whole, never leaving its last list item.
@@ -1143,7 +1145,7 @@ test('round 22: a serial list is never cut into a fragment, comparisons defer to
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 23, judges A and B: expectations written from their findings).
 test('round 23: one booking sentence, start questions without a start step defer, more judgments and source talk, Spanish closings stay Spanish, fit questions defer, signal-return offline keeps the download note', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const ask = (content) => ({ messages: [{ role: 'user', content }] });
   // The booking sentence appears once.
   let out = await run({ answer: 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat. It opens the EHR Contact Us page. You can book a discovery call with the Book a discovery call button in this chat.' }, ask('How do I book an EHR discovery call?'));
@@ -1176,7 +1178,7 @@ test('round 23: one booking sentence, start questions without a start step defer
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 24, judges A and B: expectations written from their findings).
 test('round 24: the call sentence keeps a sentence leaning on it, more fit wording goes, start answers always defer, CYBHI checks use the routing fact, invented reasoning clauses go', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const ask = (content) => ({ messages: [{ role: 'user', content }] });
   const first = (out) => out.answer.split('\n\n')[0];
   const CALL = 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat.';
@@ -1212,7 +1214,7 @@ test('round 24: the call sentence keeps a sentence leaning on it, more fit wordi
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 25, judges A and B: expectations written from their findings).
 test('round 25: fit verdicts go as a class, comparisons drop superiority, BAA claims of both agreements become the fact, CYBHI requirement lists in any wording become the routing fact', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const ask = (content) => ({ messages: [{ role: 'user', content }] });
   const first = (out) => out.answer.split('\n\n')[0];
   let out = await run({ answer: 'Elixir routes EHR services to LEA BOP or CYBHI by IEP status. That fits a district that is enrolled but has not started claims yet.' });
@@ -1234,7 +1236,7 @@ test('round 25: fit verdicts go as a class, comparisons drop superiority, BAA cl
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 26, judge B: expectations written from its findings).
 test('round 26: a fit relative clause is cut in place, near repeats with many shared points go, licensing-depends tails go', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const first = (out) => out.answer.split('\n\n')[0];
   let out = await run({ answer: 'Elixir keeps outpatient mental health EHR notes on one chart, with outcome tracking that fit a 25-clinician group.' });
   assert.equal(first(out), 'Elixir keeps outpatient mental health EHR notes on one chart, with outcome tracking.');
@@ -1247,7 +1249,7 @@ test('round 26: a fit relative clause is cut in place, near repeats with many sh
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 27, judge B: expectations written from its findings).
 test('round 27: usage and long fit claims are rewritten to what Elixir supports, CYBHI status-first sentences become the routing fact, confirm-compatibility wording, a stated timeline is acknowledged', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const first = (out) => out.answer.split('\n\n')[0];
   let out = await run({ answer: 'County offices of education use Elixir for school-based behavioral health EHR billing with CYBHI routing.' });
   assert.match(first(out), /^Elixir supports school-based behavioral health EHR billing with CYBHI routing\./);
@@ -1264,7 +1266,7 @@ test('round 27: usage and long fit claims are rewritten to what Elixir supports,
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 27, judge A: expectations written from its findings).
 test('round 27 A: outcomes after a leading clause, switching steps, and a "second BAA" go', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   const first = (out) => out.answer.split('\n\n')[0];
   let out = await run({ answer: 'Elixir routes EHR services to LEA BOP or CYBHI by IEP status. For a district already enrolled, that gives your team a clearer path to claims this school year.' });
   assert.equal(first(out), 'Elixir routes EHR services to LEA BOP or CYBHI by IEP status.');
@@ -1277,7 +1279,7 @@ test('round 27 A: outcomes after a leading clause, switching steps, and a "secon
 
 // AGENT-GENERATED — ORACLE REVIEW NEEDED (round 28, judge B: expectations written from its findings).
 test('round 28: "ties" lists of DHCS requirements become the routing fact, and a garbled works-alongside confirm line is reworded', async () => {
-  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
   let out = await run({ answer: 'For CYBHI, the EHR routing engine ties each service to a covered student, documented consent, eligible credential, procedure code, payer format and filing window.' });
   assert.match(out.answer, /LEA BOP or the CYBHI fee schedule by IEP\/IFSP status/);
   assert.doesNotMatch(out.answer, /payer format/);

@@ -5,7 +5,8 @@ import Icon from '../../components/ui/Icon/Icon';
 import { cn } from '../../utils/cn';
 import { MAX_USER_LENGTH } from '../../../api/shared/contract.mjs';
 import { ASSISTANT_MODE } from '../sales-assistant/assistantMode';
-import { browserSessionStorage, createSessionBudget } from '../sales-assistant/discovery.mjs';
+import { sharedSessionStore } from '../sales-assistant/humanSession.mjs';
+import HumanCheck from '../sales-assistant/HumanCheck';
 import { DISCOVERY_CALL_URL, FUNNEL_STEPS, providerTypes } from './funnelData.mjs';
 import {
   buildAssistantEventDetail,
@@ -27,7 +28,7 @@ const LAST_STEP = FUNNEL_STEPS.length - 1;
  * presentation (your world, what you need, why Elixir, next step). The steps themselves are
  * static (funnelData.mjs). Model calls happen only when the visitor asks: a one-time tailored
  * answer on the Why Elixir step and a question box on the last step, both through the site
- * assistant's transport and its per-session message budget (inlineAssistant.mjs). The visitor can
+ * assistant's transport and the visit's session with its human check (inlineAssistant.mjs). The visitor can
  * also open the floating assistant through the shared `elixir:open-assistant` event.
  */
 function ProviderFunnel() {
@@ -41,9 +42,9 @@ function ProviderFunnel() {
   // conversation; summaryIndices keeps every tailored exchange out of the question log.
   const [summary, setSummary] = useState(null);
   const [summaryIndices, setSummaryIndices] = useState([]);
-  // What stopped the last inline request: '' | 'off' | 'limit' | 'error' (with `message`), per kind.
+  // What stopped the last inline request, per kind: 'off', 'check' (the human check, with `check` and the
+  // question `text` to resend once it passes) or 'error' (with `message`).
   const [inlineIssue, setInlineIssue] = useState({ summary: null, question: null });
-  const [budget] = useState(() => createSessionBudget({ storage: browserSessionStorage() }));
   const inlineSequence = useRef(0);
   const inlineController = useRef(null);
 
@@ -111,8 +112,8 @@ function ProviderFunnel() {
     );
   }
 
-  // One inline request at a time; each counts against the assistant's per-session message budget.
-  async function ask(kind, text) {
+  // One inline request at a time, on the visit's session (the same human check as the floating assistant).
+  async function ask(kind, text, humanProof) {
     if (chat.pending) return false;
     const id = ++inlineSequence.current;
     inlineController.current?.abort();
@@ -124,7 +125,8 @@ function ProviderFunnel() {
         state: chat,
         text,
         mode: ASSISTANT_MODE,
-        budget,
+        session: sharedSessionStore(),
+        humanProof,
         signal: inlineController.current.signal,
         onStart: (question) => {
           dispatchChat({ type: 'request', id, text: question });
@@ -144,12 +146,12 @@ function ProviderFunnel() {
       setInlineIssue((issues) => ({ ...issues, [kind]: null }));
       return true;
     }
-    if (result.status === 'error') dispatchChat({ type: 'failure', id, error: result.message });
-    if (kind === 'summary' && result.status === 'error') {
+    if (result.status === 'error' || result.status === 'check') dispatchChat({ type: 'failure', id, error: result.message ?? '' });
+    if (kind === 'summary' && (result.status === 'error' || result.status === 'check')) {
       setSummary(null);
       setSummaryIndices((indices) => indices.filter((index) => index !== questionIndex));
     }
-    if (result.status !== 'empty') setInlineIssue((issues) => ({ ...issues, [kind]: { status: result.status, message: result.message ?? '' } }));
+    if (result.status !== 'empty') setInlineIssue((issues) => ({ ...issues, [kind]: { status: result.status, message: result.message ?? '', check: result.check ?? null, text } }));
     return false;
   }
 
@@ -165,6 +167,7 @@ function ProviderFunnel() {
     issue: inlineIssue,
     onSummary: () => (prompt ? ask('summary', prompt) : Promise.resolve(false)),
     onQuestion: (text) => ask('question', text),
+    onProof: (kind, humanProof) => (inlineIssue[kind]?.text ? ask(kind, inlineIssue[kind].text, humanProof) : Promise.resolve(false)),
   };
 
   const stepLabelId = `${baseId}-step-label`;
@@ -410,9 +413,6 @@ function fallbackCopy(issue, subject) {
   if (!issue || issue.status === 'off') {
     return `Want ${subject} for your practice? Our team can walk you through it on a discovery call.`;
   }
-  if (issue.status === 'limit') {
-    return 'You have reached this visit’s limit for assistant answers. A discovery call is the best next step.';
-  }
   return `${issue.message} The points above still apply, and our team can answer the rest on a discovery call.`;
 }
 
@@ -426,6 +426,24 @@ function Sources({ citations }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The quick human check the assistant asks for now and then; the held question is resent once it passes. */
+function InlineCheck({ inline, kind }) {
+  const issue = inline.issue[kind];
+  return (
+    <HumanCheck
+      check={issue.check}
+      onProof={(proof) => inline.onProof(kind, proof)}
+      headingLevel={4}
+      classes={{ card: styles.humanCheck, heading: styles.aiEyebrow, text: styles.aiNote, note: styles.fallback }}
+      renderButton={({ onClick, disabled, label }) => (
+        <Button variant="outline" size="sm" onClick={onClick} disabled={disabled || inline.pending}>
+          {label}
+        </Button>
+      )}
+    />
   );
 }
 
@@ -458,6 +476,8 @@ function TailoredAnswer({ inline, audience }) {
         <p className={styles.pending} role="status">
           Tailoring an answer for your practice…
         </p>
+      ) : issue?.status === 'check' ? (
+        <InlineCheck inline={inline} kind="summary" />
       ) : issue && issue.status !== 'error' ? (
         <DiscoveryFallback>{fallbackCopy(issue, 'this tailored')}</DiscoveryFallback>
       ) : (
@@ -486,7 +506,7 @@ function InlineQuestions({ inline }) {
       </div>
     );
   }
-  const blocked = issue?.status === 'limit' || issue?.status === 'off';
+  const blocked = issue?.status === 'off' || issue?.status === 'check';
   async function submit(event) {
     event.preventDefault();
     const text = draft.trim();
@@ -513,7 +533,7 @@ function InlineQuestions({ inline }) {
           Finding a helpful answer…
         </p>
       )}
-      {issue && <DiscoveryFallback>{fallbackCopy(issue, 'an answer')}</DiscoveryFallback>}
+      {issue?.status === 'check' ? <InlineCheck inline={inline} kind="question" /> : issue && <DiscoveryFallback>{fallbackCopy(issue, 'an answer')}</DiscoveryFallback>}
       {!blocked && (
         <form className={styles.qaForm} onSubmit={submit}>
           <label htmlFor={fieldId} className={styles.qaLabel}>

@@ -1,5 +1,6 @@
-import { normalizeChatReply, validateChatRequest } from '../../../api/shared/contract.mjs';
+import { normalizeChatReply, SESSION_HEADER, validateChatRequest } from '../../../api/shared/contract.mjs';
 import { sampleReply } from './sample.mjs';
+import { HumanCheckError } from './humanSession.mjs';
 
 export function resolveAssistantMode({ requested, dev = false, preview = false, hostedPreview = false, hostname = '' } = {}) {
   if (requested === 'off') return 'off';
@@ -18,9 +19,12 @@ const abortableSleep = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); }, { once: true });
 });
 
-export async function requestReply(body, { mode, signal, fetchImpl = fetch, sleep = (ms) => abortableSleep(ms, signal), waited = false } = {}) {
+// `session` is the visit's session store (humanSession.mjs): its token goes out with the message and
+// the token in the answer replaces it. A 428 is the server asking for the human check before it answers.
+export async function requestReply(body, { mode, signal, fetchImpl = fetch, sleep = (ms) => abortableSleep(ms, signal), waited = false, session = null } = {}) {
   signal?.throwIfAborted();
-  const request = validateChatRequest(body);
+  const token = session?.get();
+  const request = validateChatRequest(token ? { ...body, session: token } : body);
   if (mode === 'sample') return sampleReply(request);
   if (mode !== 'hosted') throw new Error('The assistant is not available here.');
   let response;
@@ -38,15 +42,21 @@ export async function requestReply(body, { mode, signal, fetchImpl = fetch, slee
     if (!waited && limit?.code === 'PLEASE_WAIT' && Number.isInteger(seconds) && seconds >= 1 && seconds <= MAX_BUSY_WAIT_SECONDS) {
       await sleep(seconds * 1000);
       signal?.throwIfAborted();
-      return requestReply(body, { mode, signal, fetchImpl, sleep, waited: true });
+      return requestReply(body, { mode, signal, fetchImpl, sleep, waited: true, session });
     }
     throw new Error(message);
   }
   const unavailable = 'The assistant is temporarily unavailable. Please try again or use Contact Us.';
+  if (response.status === 428) {
+    const check = await response.json().catch(() => null);
+    if (check?.code === 'HUMAN_CHECK' && typeof check.challenge === 'string') throw new HumanCheckError(check);
+    throw new Error(unavailable);
+  }
   if (!response.ok) throw new Error(unavailable);
   // A page or a cut-off body in place of JSON (for example a misrouted request) is "unavailable",
   // never the parser's own message.
   const value = await response.json().catch(() => { throw new Error(unavailable); });
+  session?.set(response.headers?.get?.(SESSION_HEADER) ?? '');
   const citations = Array.isArray(value.citations) ? value.citations.filter((source) => source && typeof source.id === 'string' && typeof source.url === 'string') : [];
   return normalizeChatReply({ ...value, citationIds: citations.map((source) => source.id) }, citations);
 }

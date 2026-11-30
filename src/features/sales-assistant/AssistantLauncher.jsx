@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ASSISTANT_MODE as mode } from './assistantMode';
-import { DISCOVERY_URL, browserSessionStorage } from './discovery.mjs';
+import { DISCOVERY_URL } from './discovery.mjs';
+import { browserSessionStorage } from './humanSession.mjs';
 import { listenForOpenAssistant } from './openAssistant.mjs';
 import styles from './SalesAssistant.module.css';
 

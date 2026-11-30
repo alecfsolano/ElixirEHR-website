@@ -3,7 +3,9 @@ import { QUALIFICATION_FIELDS, MAX_USER_LENGTH, DISCOVERY_URL, CALL_SENTENCE } f
 import { PRIVATE_PREVIEW } from '../../config/preview';
 import { chatRequest, conversationReducer, initialConversation } from './conversation.mjs';
 import { requestReply } from './transport.mjs';
-import { browserSessionStorage, createSessionBudget, discoveryCta } from './discovery.mjs';
+import { discoveryCta } from './discovery.mjs';
+import { HumanCheckError, sharedSessionStore } from './humanSession.mjs';
+import HumanCheck from './HumanCheck';
 import LeadReview from './LeadReview';
 import styles from './SalesAssistant.module.css';
 
@@ -31,8 +33,8 @@ export default function SalesAssistant({ open, onClose, mode, openRequest = null
   const [state, dispatch] = useReducer(conversationReducer, null, () => initialConversation(window.location.pathname, { providerType: openRequest?.providerType, leadForm: mode === 'sample' || LEAD_FORM_ENABLED }));
   const [draft, setDraft] = useState('');
   const [answer, setAnswer] = useState('');
-  const [budget] = useState(() => createSessionBudget({ storage: browserSessionStorage() }));
-  const [capReached, setCapReached] = useState(() => budget.exhausted());
+  // The server's request for a quick human check before it answers the held message (human-check.mjs).
+  const [check, setCheck] = useState(null);
   const dialog = useRef(null);
   const transcript = useRef(null);
   const body = useRef(null);
@@ -40,7 +42,7 @@ export default function SalesAssistant({ open, onClose, mode, openRequest = null
   const sequence = useRef(0);
   const controller = useRef(null);
   const nextField = state.nextField;
-  const cta = discoveryCta(state, { mode, capReached });
+  const cta = discoveryCta(state, { mode });
 
   useEffect(() => {
     if (open && !dialog.current.open) { dialog.current.showModal(); input.current?.focus(); }
@@ -74,38 +76,39 @@ export default function SalesAssistant({ open, onClose, mode, openRequest = null
   }, [state.messages.length, state.pending, cta.tone]);
   useEffect(() => () => controller.current?.abort(), []);
 
-  async function send(text, { retry = false, qualification, skipped } = {}) {
+  async function send(text, { retry = false, qualification, skipped, humanProof } = {}) {
     if (state.pending || !text.trim()) return;
-    // Per-session cost cap: once spent, the discovery-call prompt replaces further model calls.
-    if (budget.exhausted()) { setCapReached(true); return; }
-    budget.consume();
+    setCheck(null);
     const id = ++sequence.current;
     controller.current?.abort();
     controller.current = new AbortController();
     const snapshot = { ...state, qualification: { ...state.qualification, ...qualification }, skipped: skipped ?? state.skipped };
     const body = chatRequest(snapshot, text.trim(), retry);
+    if (humanProof) body.humanProof = humanProof;
     dispatch({ type: 'request', id, text: text.trim(), retry });
     setDraft('');
     try {
-      const reply = await requestReply(body, { mode, signal: controller.current.signal });
+      const reply = await requestReply(body, { mode, signal: controller.current.signal, session: sharedSessionStore() });
       dispatch({ type: 'success', id, reply });
     } catch (error) {
-      if (error.name !== 'AbortError') dispatch({ type: 'failure', id, error: error.message || 'Please try again.' });
-    } finally {
-      if (budget.exhausted()) setCapReached(true);
+      if (error instanceof HumanCheckError) {
+        // The message stays in the conversation and is sent again once the check passes.
+        dispatch({ type: 'failure', id, error: '' });
+        setCheck({ challenge: error.challenge, bits: error.bits, method: error.method, reason: error.reason });
+      } else if (error.name !== 'AbortError') dispatch({ type: 'failure', id, error: error.message || 'Please try again.' });
     }
   }
 
   function restart() {
     controller.current?.abort(); sequence.current++;
-    dispatch({ type: 'restart' }); setDraft(''); setAnswer(''); input.current?.focus();
+    dispatch({ type: 'restart' }); setDraft(''); setAnswer(''); setCheck(null); input.current?.focus();
   }
 
   // The slim bar at the top is the one booking offer and stays in view. When a call is recommended it carries the
-  // recommendation itself; a card below the conversation is kept for the message limit and for model failures,
-  // where the bar steps aside so the call is still offered once.
+  // recommendation itself; a card below the conversation is kept for model failures, where the bar steps aside so
+  // the call is still offered once.
   const recommended = cta.tone === 'recommended';
-  const cardTone = ['limit', 'fallback'].includes(cta.tone) && !(cta.tone === 'fallback' && state.error);
+  const cardTone = cta.tone === 'fallback' && !state.error;
   const showCard = !state.pending && cardTone;
   const lastReply = state.messages.map((message) => message.role).lastIndexOf('assistant');
   // While the bar or card offers the call, the latest reply leaves out the standard call sentence (also while the
@@ -140,11 +143,12 @@ export default function SalesAssistant({ open, onClose, mode, openRequest = null
             <p>{state.error}</p>
             <p>You can also book a discovery call and our team will pick it up from here.</p>
             <div className={styles.row}>
-              {!capReached && <button type="button" onClick={() => send(state.failedMessage, { retry: true })}>Try again</button>}
+              <button type="button" onClick={() => send(state.failedMessage, { retry: true })}>Try again</button>
               <DiscoveryLink cta={cta} className={styles.errorLink} />
             </div>
           </div>}
-          {nextField && !capReached && !state.pending && state.messages.length > 1 && <form className={styles.qualify} onSubmit={(event) => {
+          {check && !state.pending && <HumanCheck check={check} onProof={(humanProof) => send(state.failedMessage, { retry: true, humanProof })} classes={{ card: styles.qualify, heading: styles.checkHeading, text: styles.checkText, button: styles.secondary, note: styles.checkText }} />}
+          {nextField && !check && !state.pending && state.messages.length > 1 && <form className={styles.qualify} onSubmit={(event) => {
             event.preventDefault(); if (!answer.trim()) return;
             dispatch({ type: 'qualification', field: nextField, value: answer });
             void send(`${QUALIFICATION_FIELDS[nextField]} ${answer}`, { qualification: { [nextField]: answer } });
@@ -167,9 +171,8 @@ export default function SalesAssistant({ open, onClose, mode, openRequest = null
       </div>
       {!state.showReview && <form className={styles.composer} onSubmit={(event) => { event.preventDefault(); void send(draft); }}>
         <label className="visually-hidden" htmlFor="elixir-question">Your question</label>
-        <textarea ref={input} id="elixir-question" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={MAX_USER_LENGTH} rows={2} disabled={capReached} aria-describedby={capReached ? 'elixir-limit-note' : undefined} placeholder={capReached ? 'Message limit reached for this visit' : 'Ask about Elixir or tell us what you need…'} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(draft); } }} />
-        <button type="submit" aria-label="Send message" className={styles.send} disabled={capReached || state.pending || !draft.trim()}>↑</button>
-        {capReached && <span id="elixir-limit-note" className="visually-hidden">This chat has reached its message limit. Use Book a discovery call to continue with our team.</span>}
+        <textarea ref={input} id="elixir-question" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={MAX_USER_LENGTH} rows={2} placeholder={check ? 'Complete the quick check above to send' : 'Ask about Elixir or tell us what you need…'} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(draft); } }} />
+        <button type="submit" aria-label="Send message" className={styles.send} disabled={Boolean(check) || state.pending || !draft.trim()}>↑</button>
       </form>}
       <footer className={styles.footer}><span>Automated assistant. Please avoid patient information.</span><button type="button" onClick={restart}>Start over</button></footer>
     </dialog>
