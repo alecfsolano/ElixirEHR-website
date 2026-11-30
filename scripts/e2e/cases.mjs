@@ -280,8 +280,9 @@ export function makeCases({ root, distDir }) {
     t.assert.equal(await t.composer().getAttribute('placeholder'), 'Complete the quick check above to send');
     t.assertNoLeak(await check.innerText(), 'human check');
     await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
+    // The check closes when the solved proof goes out with the held message.
+    await check.waitFor({ state: 'detached', timeout: 20000 });
     const answered = await t.settle({ timeout: 20000 });
-    await check.waitFor({ state: 'detached', timeout: 10000 });
     t.assert.equal(answered.last.speaker, 'Fitz');
     t.assert.equal(answered.last.text.split('\n\n')[0], defaultAnswer(5), 'the held message is answered once the check passes');
     t.assert.equal(answered.messages.filter((m) => m.text === 'Message 5: tell me about scheduling').length, 1, 'the held message is not duplicated');
@@ -298,8 +299,9 @@ export function makeCases({ root, distDir }) {
     await check.waitFor({ timeout: 10000 });
     t.assert.equal(t.apiLog[1].response.reason, 'fast');
     await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
+    // The check closes when the solved proof goes out with the held message.
+    await check.waitFor({ state: 'detached', timeout: 20000 });
     const answered = await t.settle({ timeout: 20000 });
-    await check.waitFor({ state: 'detached', timeout: 10000 });
     t.assert.equal(answered.last.text.split('\n\n')[0], defaultAnswer(2));
     // A visitor who passed is not held again for a quick reply.
     t.assert.equal((await t.send('Third question about intake')).error, '');
@@ -333,6 +335,7 @@ export function makeCases({ root, distDir }) {
       await t.send('Second about scheduling');
       const check = t.dialog().getByRole('region', { name: HUMAN_CHECK_HEADING, exact: true });
       await check.getByRole('button', { name: 'I’m not a robot', exact: true }).click();
+      await check.waitFor({ state: 'detached', timeout: 20000 });
       const failed = await t.settle({ timeout: 20000 });
       t.assert.notEqual(failed.error, '', 'the model failure after a passed check is shown');
       t.assert.equal(await t.dialog().getByRole('button', { name: 'Try again', exact: true }).count(), 1, 'Try again is offered (there is no cap to spend)');

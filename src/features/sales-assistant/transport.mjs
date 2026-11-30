@@ -34,6 +34,8 @@ export async function requestReply(body, { mode, signal, fetchImpl = fetch, slee
     if (error.name === 'AbortError') throw error;
     throw new Error('I couldn’t get a reply. Please try again or use Contact Us.');
   }
+  // An admitted message carries the visit's next session even when it is not answered.
+  session?.set(response.headers?.get?.(SESSION_HEADER) ?? '');
   if (response.status === 429) {
     // The API's own sanitized message: the per-visitor limit points to the discovery call.
     const limit = await response.json().catch(() => null);
@@ -56,7 +58,6 @@ export async function requestReply(body, { mode, signal, fetchImpl = fetch, slee
   // A page or a cut-off body in place of JSON (for example a misrouted request) is "unavailable",
   // never the parser's own message.
   const value = await response.json().catch(() => { throw new Error(unavailable); });
-  session?.set(response.headers?.get?.(SESSION_HEADER) ?? '');
   const citations = Array.isArray(value.citations) ? value.citations.filter((source) => source && typeof source.id === 'string' && typeof source.url === 'string') : [];
   return normalizeChatReply({ ...value, citationIds: citations.map((source) => source.id) }, citations);
 }

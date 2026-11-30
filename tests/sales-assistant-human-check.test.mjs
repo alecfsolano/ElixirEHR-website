@@ -253,3 +253,14 @@ test('a script replaying a conversation without the session, or replying instant
   assert.equal((await handler({ messages: history, qualification: {}, humanProof: { nonce: 'abc' } })).status, 400);
   assert.equal((await handler({ messages: history, qualification: {}, session: 42 })).status, 400);
 });
+
+test('a message the model fails to answer still gets the next session, so the visitor’s next message is not held', async () => {
+  const time = clock(Date.now());
+  const handler = createChatHandler({ env: ENV, knowledge: KNOWLEDGE, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response('upstream down', { status: 500 }), humanCheck: createHumanCheck({ secret: SECRET, now: time.now }) });
+  const failed = await handler({ messages: [{ role: 'user', content: 'Tell me about the EHR' }], qualification: {} });
+  assert.equal(failed.status, 503);
+  assert.equal(typeof failed.headers[SESSION_HEADER], 'string');
+  time.advance(READ);
+  const next = await handler({ messages: [{ role: 'user', content: 'Tell me about the EHR' }, { role: 'user', content: 'And billing in the EHR?' }].slice(0, 1).concat([{ role: 'assistant', content: 'x' }, { role: 'user', content: 'And billing in the EHR?' }]), qualification: {}, session: failed.headers[SESSION_HEADER] });
+  assert.notEqual(next.status, 428);
+});

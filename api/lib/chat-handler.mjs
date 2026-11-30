@@ -84,6 +84,7 @@ export function createChatHandler({ env = process.env, fetchImpl = fetch, knowle
       const error = verdict.reason === 'failed' ? 'That check didn’t go through. Please try it again.' : 'Please confirm you’re a person to continue the chat.';
       return { status: 428, headers, body: { code: 'HUMAN_CHECK', error, reason: verdict.reason, method: verdict.method, challenge: verdict.challenge, bits: verdict.bits } };
     }
+    // Every admitted message gets the next session, answered or not, so a model error never makes the next message look like a script.
     const withSession = (responseHeaders) => { const token = humanCheck.issue(verdict); return token ? { ...responseHeaders, [SESSION_HEADER]: token } : responseHeaders; };
     let model;
     try { model = createHostedModel({ env, fetchImpl }); }
@@ -102,10 +103,10 @@ export function createChatHandler({ env = process.env, fetchImpl = fetch, knowle
     if (busy) {
       // A short, honest wait lets the page wait it out instead of showing an error.
       const retryAfter = busy === 'day' ? 3600 : busy === 'concurrent' ? CONCURRENT_RETRY_SECONDS : Math.max(1, Math.ceil((windowStart + 60000 - Date.now()) / 1000));
-      return { ...failure(429, 'PLEASE_WAIT', 'The assistant is busy. Please wait a moment and try again.'), headers: { ...headers, 'Retry-After': String(retryAfter) } };
+      return { ...failure(429, 'PLEASE_WAIT', 'The assistant is busy. Please wait a moment and try again.'), headers: withSession({ ...headers, 'Retry-After': String(retryAfter) }) };
     }
     const perClient = clientLimiter.take(clientAddress(context.headers, { source: addressSource }));
-    if (!perClient.allowed) return { ...failure(429, 'PLEASE_WAIT', 'You have reached the assistant’s message limit for now. You can book a discovery call on our Contact Us page.'), headers: { ...headers, 'Retry-After': perClient.retryAfter } };
+    if (!perClient.allowed) return { ...failure(429, 'PLEASE_WAIT', 'You have reached the assistant’s message limit for now. You can book a discovery call on our Contact Us page.'), headers: withSession({ ...headers, 'Retry-After': perClient.retryAfter }) };
     admissions++; dailyAdmissions++; inFlight++;
     // Safe reason codes only (see ModelAttemptError): the site keeps no server logs, so the response
     // says why a first attempt failed and whether the second one recovered it.
@@ -117,8 +118,8 @@ export function createChatHandler({ env = process.env, fetchImpl = fetch, knowle
       return { status: 200, headers: withSession({ ...diagnostic('X-Assistant-Recovered'), 'X-Assistant-Model': answeredBy }), body: reply };
     }
     catch (error) {
-      if (error instanceof ModelRateLimitError) return { ...failure(429, 'PLEASE_WAIT', 'The assistant has reached its request limit. Please wait and try again.'), headers: { ...headers, 'Retry-After': error.retryAfter } };
-      return { ...failure(503, 'ASSISTANT_UNAVAILABLE', 'I couldn’t get a reply just now. Please try again or use Contact Us.'), headers: diagnostic('X-Assistant-Failed') };
+      if (error instanceof ModelRateLimitError) return { ...failure(429, 'PLEASE_WAIT', 'The assistant has reached its request limit. Please wait and try again.'), headers: withSession({ ...headers, 'Retry-After': error.retryAfter }) };
+      return { ...failure(503, 'ASSISTANT_UNAVAILABLE', 'I couldn’t get a reply just now. Please try again or use Contact Us.'), headers: withSession(diagnostic('X-Assistant-Failed')) };
     }
     finally { inFlight--; }
   };
