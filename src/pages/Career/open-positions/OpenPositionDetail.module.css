@@ -97,12 +97,12 @@
   background: var(--color-surface);
 }
 
-/* The frame's hard line breaks are kept (white-space: pre-line). */
+/* The frame's hard line breaks assumed a wider column; at real widths they split sentences, so text wraps naturally. */
 .about {
   margin-top: 24px;
   font-size: 16px;
   line-height: 26px;
-  white-space: pre-line;
+  white-space: normal;
 }
 
 .checklist {
@@ -118,7 +118,7 @@
   font-size: 16px;
   font-weight: 600;
   line-height: 24px;
-  white-space: pre-line;
+  white-space: normal;
 }
 
 .checklist img {
@@ -146,7 +146,7 @@
 /* The frame's text boxes are slightly narrower than the 272px column. */
 .requirements p {
   max-width: 266px;
-  white-space: pre-line;
+  white-space: normal;
 }
 
 .number {

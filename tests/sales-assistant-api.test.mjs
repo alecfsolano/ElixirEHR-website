@@ -961,3 +961,70 @@ test('a window verdict goes, a Kipu sync keeps its own-setup condition once, and
   out = await run({ answer: 'Caregivers can clock in offline with no signal in the EHR app.' });
   assert.match(out.answer, /downloaded to the device/);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round 19, judges A and B: expectations written from their findings).
+test('round 19: migration answers, new judgment patterns, ONC and SOC 2 wording, scoped caveats, narrowed limits, booking times and question-only captures', async () => {
+  const run = async (reply, extra = {}) => (await createChatHandler({ env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: [], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })) })({ ...body, ...extra })).body;
+  const ask = (content) => ({ messages: [{ role: 'user', content }] });
+  // A migration question the body never answers gets the migration line; licensing talk nobody asked for goes.
+  let out = await run({ answer: 'Elixir intake keeps EHR admissions in one queue.' }, ask('Can Elixir handle intake, and can you migrate our data from our current EHR?'));
+  assert.match(out.answer, /Migration from your current system is confirmed with the Elixir team, and data migration, where needed, is an additional one-time fee quoted after scoping\./);
+  out = await run({ answer: 'EHR migration from Kipu is confirmed with the Elixir team. Elixir pricing is per credentialed provider per month. There is no standard price: the Elixir team gives a written quote after scoping.' }, ask('Can you migrate our EHR data from Kipu?'));
+  assert.doesNotMatch(out.answer, /per credentialed provider|written quote/);
+  assert.match(out.answer, /additional one-time fee/);
+  // Migration folded into the fixed-scope implementation keeps the separate fee.
+  out = await run({ answer: 'Switching is a fixed-scope implementation with an implementation lead, template setup and historical data migration for the EHR.' }, ask('What does switching our EHR to Elixir involve?'));
+  assert.match(out.answer, /historical data migration for the EHR\. Data migration, where needed, is an additional one-time fee quoted after scoping\./);
+  // Judgments, outcomes and who-uses claims go.
+  out = await run({ answer: 'For your setup, the contact center and patient portal are usually the fastest starting points. Elixir has an EHR patient portal.' });
+  assert.equal(out.answer, 'Elixir has an EHR patient portal.');
+  out = await run({ answer: 'County offices of education use Elixir’s student health records software for claims. Elixir routes EHR services to LEA BOP or CYBHI.' });
+  assert.equal(out.answer, 'Elixir routes EHR services to LEA BOP or CYBHI.');
+  out = await run({ answer: 'Elixir can fit a residential admissions team. Elixir keeps EHR inquiries in one queue.' });
+  assert.equal(out.answer, 'Elixir keeps EHR inquiries in one queue.');
+  out = await run({ answer: 'Patients check in from a text link in the EHR. It can help teams reduce check-in friction without passwords.' });
+  assert.equal(out.answer, 'Patients check in from a text link in the EHR.');
+  out = await run({ answer: 'Elixir shows bed availability across both EHR locations. That keeps intake moving before a bed is promised.' });
+  assert.equal(out.answer, 'Elixir shows bed availability across both EHR locations.');
+  out = await run({ answer: 'With about 300 caregivers, we can talk through how it handles field check-in. The Elixir caregiver app supports EHR visit notes.' });
+  assert.equal(out.answer, 'The Elixir caregiver app supports EHR visit notes.');
+  // Semicolons become sentence breaks.
+  out = await run({ answer: 'Every EHR disclosure is logged; inbound referrals land in one queue.' });
+  assert.equal(out.answer, 'Every EHR disclosure is logged. Inbound referrals land in one queue.');
+  // ONC certification is never a security framework.
+  out = await run({ answer: 'Elixir supports multi-factor authentication and an ONC-certified security framework for patient data in the EHR.' });
+  assert.doesNotMatch(out.answer, /ONC-certified security framework/);
+  assert.match(out.answer, /certification under the ONC Health IT Certification Program/);
+  // A SOC 2 report attached to Elixir is restated in place as Mirketa's, once.
+  out = await run({ answer: 'Elixir is ONC-certified for the EHR with a SOC 2 Type II report available under NDA.' });
+  assert.equal((out.answer.match(/SOC 2/g) ?? []).length, 1);
+  assert.match(out.answer, /Mirketa, which develops and operates Elixir, has a SOC 2 Type II report shared under a non-disclosure agreement/);
+  // The caregiver download note stays out of a mental-health answer.
+  out = await run({ answer: 'Elixir’s mental health EHR has offline mobile documentation for community visits.', citationIds: ['ehr'] });
+  assert.doesNotMatch(out.answer, /downloaded to the device/);
+  // A paraphrased "larger organizations" limit is not added a second time.
+  out = await run({ answer: 'A typical EHR go-live is 6 to 10 weeks for a small practice on a standard configuration, and larger organizations are planned with the team.' });
+  assert.equal((out.answer.match(/larger/gi) ?? []).length, 1);
+  // Narrowed lists keep their limits.
+  out = await run({ answer: 'Published EHR stories include Granite Recovery, Vitra Health and OncoHost.' }, ask('Which treatment centers use the Elixir EHR?'));
+  assert.match(out.answer, /None of the named customers is described as a treatment center, and the treatment-center stories are anonymized\./);
+  out = await run({ answer: 'Elixir is certified for the EHR application access criterion.' }, ask('Is the Elixir EHR ONC certified? Which criteria?'));
+  assert.match(out.answer, /The full criterion-by-criterion record is published on the Elixir Certified Module page\./);
+  // A named meeting time: Fitz says it can't book one, and the time is not a timeline.
+  out = await run({ answer: 'You can book a discovery call with the Elixir team using the “Book a discovery call” button in this chat.', intent: 'demo', qualification: { timeline: 'next Tuesday at 2pm Eastern' } }, ask('Book me an EHR demo next Tuesday at 2pm Eastern.'));
+  assert.match(out.answer, /^I can’t book a time here\./);
+  assert.notEqual(out.qualification?.timeline, 'next Tuesday at 2pm Eastern');
+  // A system named only in a question is not captured as the visitor's own.
+  out = await run({ answer: 'How Elixir compares with Kipu for your EHR setup is confirmed with the Elixir team.', qualification: { currentSystem: 'Kipu or Netsmart' } }, ask('Is the Elixir EHR better than Kipu or Netsmart?'));
+  assert.equal(out.qualification?.currentSystem, undefined);
+  // Salesforce licensing is never stated as part of the setup.
+  out = await run({ answer: 'Elixir runs natively on Salesforce, so Salesforce licensing is part of the setup.' });
+  assert.match(out.answer, /whether you need existing Salesforce licenses is confirmed with the Elixir team/);
+  // A system the visitor just named gets the confirm line when the body ignores it; a bare repeat does not survive.
+  out = await run({ answer: 'Mobile EHR documentation also works offline for community visits, then syncs later.', qualification: { currentSystem: 'SimplePractice' } }, { messages: [{ role: 'user', content: 'We are a mental health group.' }, { role: 'assistant', content: 'Elixir’s mental health EHR keeps therapy notes in one chart, with offline mobile documentation for community visits.' }, { role: 'user', content: 'We use SimplePractice for our EHR today.' }] });
+  assert.doesNotMatch(out.answer, /works offline/);
+  assert.match(out.answer, /How Elixir works with SimplePractice is confirmed with the Elixir team\./);
+  // "Yes." answering a statement goes.
+  out = await run({ answer: 'Yes. Elixir ties the EHR chart and claims to one record.' }, ask('We are moving our EHR from clinical only to clinical plus revenue.'));
+  assert.equal(out.answer, 'Elixir ties the EHR chart and claims to one record.');
+});
