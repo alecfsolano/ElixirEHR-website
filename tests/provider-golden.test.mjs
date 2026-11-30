@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -29,7 +30,7 @@ test('the scoring rules accept a grounded discovery reply with one question and 
 test('the live evaluation skips without ELIXIR_EVAL_URL and sends nothing', () => {
   const env = { ...process.env };
   delete env.ELIXIR_EVAL_URL;
-  const run = spawnSync(process.execPath, [new URL('../scripts/eval-provider-questions.mjs', import.meta.url).pathname], { env, encoding: 'utf8', windowsHide: true });
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/eval-provider-questions.mjs', import.meta.url))], { env, encoding: 'utf8', windowsHide: true });
   assert.equal(run.status, 0);
   assert.match(run.stdout, /^SKIP:/);
 });

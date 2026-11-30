@@ -45,7 +45,7 @@ function build() {
     delete env.VITE_ELIXIR_LEAD_SUBMISSION_ENABLED;
     delete env.VITE_ELIXIR_HOSTED_PREVIEW_ENABLED;
     const log = createWriteStream(path.join(workDir, 'build.log'));
-    const child = spawn('npm', ['run', 'build'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn('npm', ['run', 'build'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, shell: process.platform === 'win32' });
     child.stdout.pipe(log); child.stderr.pipe(log);
     child.on('error', reject);
     child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`build failed (exit ${code}); see work/e2e/build.log`))));
