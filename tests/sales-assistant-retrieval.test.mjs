@@ -104,6 +104,15 @@ test('typo tolerance only applies to unknown words of five or more letters', () 
   assert.deepEqual(got('praur auth please'), []);
 });
 
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round f2: small-practices lost to pricing and denial entries).
+test('round f2: small-practice quote and repeated-denial questions rank the small-practices entry first', () => {
+  for (const question of [
+    'small practice, 4 providers. what do i need to bring to get a real quote?',
+    'We are 3 clinicians. What do we need to get a real quote?',
+    'Same coding denial every month. Do we just keep appealing?',
+  ]) assert.equal(ids(question)[0], 'small-practices', `${question} -> ${ids(question).join(',')}`);
+});
+
 test('keywords also match their plural form', () => {
   const entries = [{ id: 'auth-entry', title: 'Entry', url: 'https://example.test/', content: 'EHR.', sourceFile: 'x', keywords: ['auth'], status: 'approved', owner: 'o', reviewedAt: '2026-11-30' }];
   assert.deepEqual(retrieveKnowledge([{ role: 'user', content: 'how many auths' }], entries).map((item) => item.id), ['auth-entry']);
