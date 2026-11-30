@@ -1594,3 +1594,166 @@ test('round f2: a repeat never empties the answer, buying intent needs a vendor,
   assert.match(system, /monthly threshold belongs to CCM/i);
   assert.match(system, /either\/or question/i);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round f3: expectations written from the four F3 judges' findings).
+test('round f3: finishing rules never make an answer worse: BAA facts stay whole, rewrites keep a subject and verb, pricing stays off timing questions, concerns are answered, visitor facts and conditions are kept', async () => {
+  let system = '';
+  const run = async (reply, extra = {}) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async (url, options) => { system = JSON.parse(options.body).messages[0].content; return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ citationIds: ['ehr'], qualification: {}, intent: 'explore', nextField: null, ...reply }) } }] })); } })({ ...body, ...extra })).body;
+  const ask = (content) => ({ messages: [{ role: 'user', content }] });
+  const chat = (...turns) => ({ messages: turns.map((content, i) => ({ role: i % 2 ? 'assistant' : 'user', content })) });
+  const first = (out) => out.answer.split('\n\n')[0];
+  const count = (text, pattern) => (text.match(pattern) ?? []).length;
+  const BAA = 'Elixir signs a BAA covering its own access to protected health information, and the BAA for the platform services is between your organization and the platform provider.';
+  // 1. Both agreements come out whole: a parallel "one is…, and one is…" clause and a list tail are never cut;
+  // a sentence naming only the platform BAA gets the full fact; a document list and a feature's HIPAA question are left alone.
+  let out = await run({ answer: 'Two BAAs apply. One is between your organization and the platform provider for the platform services, and one is between your organization and Elixir for implementation, support, and managed services.' }, ask('How many EHR BAAs would we sign, and with whom?'));
+  assert.match(first(out), /and one is between your organization and Elixir for implementation, support, and managed services\.$/);
+  assert.doesNotMatch(out.answer, /services, and managed services/);
+  out = await run({ answer: 'Two BAAs apply on cloud deployments. One is between the customer and the platform provider, and the other is between the customer and Elixir for implementation, support, and managed services.' }, chat('IT director doing an EHR vendor review.', 'Elixir runs on Salesforce. Two BAAs apply on cloud deployments, one with the platform provider and one with Elixir for PHI access during implementation, support, and managed services.', 'How many BAAs does the EHR involve?'));
+  assert.match(out.answer, /the other is between the customer and Elixir for implementation, support, and managed services\./);
+  out = await run({ answer: 'Two BAAs apply. One is between your organization and the platform provider for the platform services.' }, ask('How many EHR BAAs would we sign?'));
+  assert.equal(first(out), `Two BAAs apply. ${BAA}`);
+  out = await run({ answer: 'On request, Elixir provides an executed BAA, a current subcontractor list, confirmation of the platform services, and certification details for the EHR.' }, ask('For EHR vendor review, what documents will Elixir hand over?'));
+  assert.match(out.answer, /subcontractor list, confirmation of the platform services, and certification details/);
+  assert.ok(!out.answer.includes(BAA), out.answer);
+  out = await run({ answer: 'Ask who signs the Business Associate Agreements, what breach-notification period is in the contract, and which security responsibilities remain with you.' }, ask('What questions should I be asking an EHR vendor about HIPAA?'));
+  assert.ok(!out.answer.includes(BAA), out.answer);
+  out = await run({ answer: 'Yes. Elixir’s Message Center supports HIPAA-compliant staff messaging with automated PHI masking and an audit trail in the EHR chart. The specific HIPAA responsibilities and BAAs are confirmed with the Elixir team for your setup.' }, ask('Is staff-to-patient EHR messaging HIPAA compliant? Any PHI masking?'));
+  assert.ok(!out.answer.includes(BAA), out.answer);
+  out = await run({ answer: 'No. HIPAA compliance still sits with your organization.\n\nElixir is ONC-certified and runs under the platform and Elixir BAAs, but that is not the same as being covered for HIPAA with an EHR.' }, ask('So if we use the Elixir EHR, we are covered for the Security Rule, right?'));
+  assert.doesNotMatch(out.answer, /runs under/);
+  assert.match(out.answer, /Elixir is ONC-certified, but that is not the same/);
+  // 2. Case-study wording becomes the customer's own fact with a capital, never "one customer describes Granite".
+  out = await run({ answer: 'Yes. A published case study describes Granite Recovery using Elixir Contact Center with a bi-directional sync to Kipu. How Elixir works with your own Kipu setup is confirmed with the Elixir team.' }, ask('We are on Kipu as our EHR. Is there a story of the contact center working with Kipu?'));
+  assert.match(out.answer, /^Yes\. Granite Recovery uses Elixir Contact Center/);
+  out = await run({ answer: 'Yes. one customer describes Granite Recovery using Elixir Contact Center with a Kipu EHR sync.' }, ask('Is there a story of the contact center working with the Kipu EHR?'));
+  assert.match(out.answer, /^Yes\. Granite Recovery uses Elixir Contact Center/);
+  out = await run({ answer: 'A published case study names Granite Recovery with a bi-directional KIPU EHR sync, but which customers moved from Kipu is confirmed with the Elixir team.' }, chat('We are on Kipu.', 'How Elixir works with your own Kipu setup is confirmed with the Elixir team.', 'Do you have any EHR customers who came from Kipu?'));
+  assert.equal(count(out.answer, /moved from Kipu/gi), 1, out.answer);
+  assert.doesNotMatch(out.answer, /(?:^|[.!?]\s+)\p{Ll}/u);
+  assert.doesNotMatch(out.answer, /names Granite/);
+  // 3. A source-talk sentence whose "subject" is a clause keeps its words; "Details on" never wraps a clause.
+  out = await run({ answer: 'Elixir does have an anonymized treatment-center story, and the named EHR customer stories are not described as treatment centers in the details I have.' }, ask('Name a residential treatment center that uses your EHR.'));
+  assert.doesNotMatch(out.answer, /Details on|details I have/);
+  assert.match(out.answer, /^Elixir does have an anonymized treatment-center story/);
+  // 4. A timing question gets no pricing; "Standard pricing is" never sits beside "no standard price".
+  out = await run({ answer: 'For a 9-site multi-program org, Elixir scopes the EHR timeline with the team rather than using the small-practice 6 to 10 week window. Standard pricing is per credentialed provider per month, with non-clinical staff not charged per user.', intent: 'demo' }, ask('We are a 9-site multi-program org. Same 6-10 week EHR timeline?'));
+  assert.doesNotMatch(out.answer, /pric|quote/i);
+  out = await run({ answer: 'Standard pricing is per credentialed provider per month, with non-clinical staff not charged per user.' }, ask('What does the EHR cost?'));
+  assert.doesNotMatch(out.answer, /Standard pricing/);
+  assert.match(out.answer, /^Elixir is priced per credentialed provider per month/);
+  // 5. "Thanks, noted." is only for a plain fact: a concern or pain keeps one answer sentence; a bare timeline is acknowledged.
+  const SMALL = 'Elixir has a small practice EHR workflow with visit-to-claim billing, eligibility checks before the appointment, and ERA posting to a worklist.';
+  out = await run({ answer: SMALL }, chat('solo psychiatrist + 2 therapists. tiny EHR practice.', SMALL, 'I do my own billing at night. honestly that is the pain.'));
+  assert.notEqual(first(out), 'Thanks, noted.');
+  assert.match(out.answer, /visit-to-claim billing/);
+  const OFFLINE = 'The caregiver mobile app keeps offline EHR check-ins and documentation tied to the original visit time.';
+  out = await run({ answer: OFFLINE }, chat('Home care agency, 180 aides, on an EHR.', OFFLINE, 'A lot of our visits are in rural areas with no signal.'));
+  assert.doesNotMatch(out.answer, /^Thanks, noted/);
+  assert.match(out.answer, /offline/);
+  out = await run({ answer: 'Elixir’s EVV keeps the visit and claim in one EHR record.' }, chat('Home health agency with 50 nurses, need an EHR.', 'For a home health agency, Elixir’s EVV keeps the visit and claim in one EHR record.', 'And we’re in Arizona not Arkansas, typo.'));
+  assert.equal(first(out), 'Thanks, noted.');
+  out = await run({ answer: 'Supervisors can review flagged EHR visits, approve or reject corrections, and keep the rationale in audit history.' }, chat('evv for our EHR', 'Elixir EVV routes visit data by payer and state.', 'q2'));
+  assert.match(out.answer, /^Thanks, noted\./);
+  assert.doesNotMatch(out.answer, /flagged/);
+  // 6. The visitor's own facts and the conditions a fact carries stay.
+  out = await run({ answer: 'Pricing is per credentialed provider per month, so 12 therapists would be scoped as 12 credentialed providers, with front-desk and billing staff not charged per user.' }, ask('What would the EHR cost for a group of 12 therapists?'));
+  assert.doesNotMatch(out.answer, /12 credentialed providers/);
+  assert.match(out.answer, /with front-desk and billing staff not charged per user/);
+  out = await run({ answer: 'Elixir ties EVV to the EHR record. For a standard configuration, go-live is typically 6 to 10 weeks from project kick-off, with larger or multi-program setups scoped with the team.' }, ask('Medicaid home care agency: how fast could we go live on the EHR?'));
+  assert.match(out.answer, /small practice/);
+  assert.match(system, /none of the named customers is described as that type/);
+  assert.match(system, /12 therapists stay 12 therapists/);
+  // 7. Broken text is repaired, never made.
+  out = await run({ answer: 'Yes. Elixir’s intake suite uses custom workflows that offers intake and pre-assessment tied to the EHR chart.' }, ask('Can the EHR intake workflow be customized?'));
+  assert.match(out.answer, /workflows that offer intake/);
+  out = await run({ answer: 'No. Elixir holds measure logic as configuration in the EHR, so a HEDIS spec update is a data change, not a software release. That same measure work can keep the current windows and subgroup breakdowns current as the year runs.' }, ask('When the HEDIS spec changes, does the EHR need a new release?'));
+  assert.doesNotMatch(out.answer, /current windows/);
+  assert.match(out.answer, /not a software release/);
+  out = await run({ answer: 'Elixir’s published security details show ONC certification for the EHR. HITRUST is confirmed by the Elixir team for your setup.' }, ask('Is the EHR HITRUST certified?'));
+  assert.doesNotMatch(out.answer, /published|\. HITRUST is confirmed/);
+  assert.match(out.answer, /^Elixir has ONC certification/);
+  assert.match(out.answer, /Whether Elixir holds HITRUST is confirmed with the Elixir team\./);
+  out = await run({ answer: 'Pre-admission screening flows into the EHR assessment queue, and real-time eligibility checks show responsibility before a bed is promised.' }, ask('Our admissions team loses people before admit. What in the EHR helps?'));
+  assert.match(out.answer, /checks show patient financial responsibility/);
+  out = await run({ answer: 'Our case managers can use EHR time tracking. One shared care plan and the month-level threshold are visible while there is still time to act. Elixir tracks care management minutes against the right patient, program, and month.' }, ask('Our case managers bill targeted case management. EHR time tracking?'));
+  assert.doesNotMatch(out.answer, /threshold/);
+  out = await run({ answer: 'Kratu AI flags EHR claims at higher denial risk before submission. Billing still gets a person review before anything is submitted.' });
+  assert.match(out.answer, /A person still reviews every claim before it is submitted\./);
+  assert.doesNotMatch(out.answer, /person review/);
+  out = await run({ answer: 'Elixir keeps both service lines on one EHR chart with separation within the record. The team confirms the exact Part 2 requirements with your organization’s privacy reviewer.' }, ask('How does the EHR handle 42 CFR Part 2 in one record?'));
+  assert.doesNotMatch(out.answer, /The team confirms/);
+  assert.equal(count(out.answer, /privacy reviewer/g), 1, out.answer);
+  out = await run({ answer: 'Disclosures in legal proceedings need the required court order, and applicable Part 2 requirements should be confirmed with your organization’s privacy reviewer for the EHR.' }, ask('Can our EHR share Part 2 records without consent?'));
+  assert.match(out.answer, /court order/);
+  assert.equal(count(out.answer, /privacy reviewer/g), 1, out.answer);
+  out = await run({ answer: 'Elixir supports EHR workflows with consent-governed access. Applicable Part 2 requirements still need confirmation with your organization’s privacy reviewer.' }, ask('Will the EHR make us Part 2 compliant?'));
+  assert.equal(count(out.answer, /privacy reviewer/g), 1, out.answer);
+  // 8. Filters that missed: "strong match", "just association membership", "If needed, I can also help", "NAATP-style", "main pain", stay-in-the-same tails.
+  out = await run({ answer: 'A home health agency with 50 nurses is a strong match for Elixir EVV, EHR, and RCM. Elixir ties the visit, care record, authorization, and claim together.' });
+  assert.doesNotMatch(out.answer, /strong match/);
+  out = await run({ answer: 'Elixir supports addiction treatment EHR workflow, including inquiry tracking and real-time census. NAATP membership is just association membership, not certification or accreditation.' }, ask('We are a 48-bed residential SUD program on an old EHR, NAATP member.'));
+  assert.doesNotMatch(out.answer, /just association membership/);
+  out = await run({ answer: 'Staff check EHR eligibility from the patient page in one click. If needed, I can also help with the front-desk workflow for verification before the visit.' }, ask('how do i check someones insurance in the EHR'));
+  assert.doesNotMatch(out.answer, /I can also help/);
+  out = await run({ answer: 'Elixir supports NAATP-style quality work by keeping EHR referral provenance as auditable data.' });
+  assert.doesNotMatch(out.answer, /NAATP-style/);
+  out = await run({ answer: 'Have your organization type, current EHR or billing system, provider count, main pain, and target timeline ready.' }, ask('What should I have ready for the EHR call?'));
+  assert.doesNotMatch(out.answer, /main pain/);
+  out = await run({ answer: 'Elixir supports EHR alumni engagement after discharge with a planned contact schedule. That lives alongside the patient portal, so the team stays in the same chart and message flow.' });
+  assert.doesNotMatch(out.answer, /stays in the same/);
+  out = await run({ answer: 'Yes. Patient portal messages land in the EHR Message Center, so secure patient replies stay in the same threaded inbox with the care team.' }, ask('Do EHR portal messages sync with the Message Center?'));
+  assert.match(out.answer, /threaded inbox/);
+});
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round f3 regression guard: every f3 live answer replayed through the finishing rules).
+test('round f3 replay: re-finishing every f3 answer never adds a verbless sentence, "Details on", a lower-case start, a doubled word, a one-sided BAA or a "Yes." before a deferral', async (t) => {
+  const { readFileSync } = await import('node:fs');
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/fitz-f3-answers.json', import.meta.url), 'utf8'));
+  const VERB = /\b(?:is|are|was|were|be|been|has|have|had|can|could|will|would|may|might|must|should|does|do|did|need|apply|ask|bring|use|get|keep|let|see|check|confirm|click|start|run)\b|\b[a-z]{2,}(?:s|ed)\b/i;
+  const ENGLISH = /\b(?:the|and|is|are|to|of|for|with)\b/i;
+  const ELIXIR_BAA = /\bElixir signs\b|\bElixir['’]s (?:own )?BAA\b|\b(?:with|and) Elixir\b[^.!?]*\b(?:BAA|PHI|protected health information|access|implementation|support|managed services)\b|\bBAA\b[^.!?]*\b(?:with|and) Elixir\b/i;
+  const sentences = (text) => text.split('\n\n').flatMap((paragraph) => paragraph.split(/(?<=[.!?]["”’)]*)\s+/)).filter(Boolean);
+  const problems = (text) => {
+    const found = [];
+    for (const sentence of sentences(text)) {
+      if (/[.!]$/.test(sentence) && ENGLISH.test(sentence) && sentence.split(/\s+/).length >= 4 && !VERB.test(sentence)) found.push(`no verb: ${sentence}`);
+      if (/\bDetails on\b/.test(sentence)) found.push(`details on: ${sentence}`);
+      if (/\bBAAs?\b|Business Associate|\bOne is between\b/.test(sentence) && /platform provider/i.test(sentence) && !/\bElixir\b/.test(sentence) && !ELIXIR_BAA.test(text)) found.push(`one BAA: ${sentence}`);
+    }
+    for (const match of text.matchAll(/[.!?]\s+(\p{Ll}[\p{L}’'-]*)/gu)) found.push(`lower-case start: ${match[1]}`);
+    for (const match of text.matchAll(/(?<![\p{L}-])(\p{L}{2,})\s+\1(?!\p{L})/giu)) found.push(`doubled: ${match[0]}`);
+    for (const match of text.matchAll(/\b(current|same)\b(?:\s+\S+){1,5}?\s+\1\b/gi)) found.push(`doubled: ${match[0]}`);
+    if (/^Yes\.\s+[^.!?]*\b(?:is|are) confirmed\b/.test(text)) found.push('Yes. before a deferral');
+    return found;
+  };
+  let changed = 0;
+  let replayed = 0;
+  let repaired = 0;
+  const added = [];
+  for (const conversation of fixture.conversations) {
+    const messages = [];
+    let known = {};
+    for (const [n, turn] of conversation.turns.entries()) {
+      messages.push({ role: 'user', content: turn.user });
+      if (!turn.answer) { messages.push({ role: 'assistant', content: 'ok' }); continue; }
+      const before = known;
+      known = { ...known, ...(turn.qualification ?? {}) };
+      const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, clientLimiter: { take: () => ({ allowed: true }) }, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: turn.answer, citationIds: turn.citations ?? [], qualification: turn.qualification ?? {}, intent: turn.intent ?? 'explore', nextField: turn.nextField ?? null }) } }] })) });
+      const out = (await handler({ messages: [...messages], qualification: before, sourcePath: '/', ...(conversation.providerType ? { providerType: conversation.providerType } : {}) })).body;
+      replayed += 1;
+      const answer = out.answer ?? '';
+      if (answer.trim() !== turn.answer.trim()) changed += 1;
+      const had = problems(turn.answer);
+      const now = problems(answer);
+      if (had.some((problem) => !now.includes(problem))) repaired += 1;
+      for (const problem of now) if (!had.includes(problem)) added.push(`${conversation.id} T${n + 1}: ${problem}`);
+      messages.push({ role: 'assistant', content: turn.answer });
+    }
+  }
+  t.diagnostic(`replayed ${replayed} f3 answers; the finishing rules changed ${changed} and repaired ${repaired}`);
+  assert.equal(replayed, 429);
+  assert.deepEqual(added, []);
+  // The BAA list cut and the lower-case Granite start that f3 shipped are repaired on replay.
+  assert.ok(repaired >= 2, `repaired ${repaired}`);
+});

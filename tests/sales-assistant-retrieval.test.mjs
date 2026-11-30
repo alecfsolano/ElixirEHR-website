@@ -113,6 +113,14 @@ test('round f2: small-practice quote and repeated-denial questions rank the smal
   ]) assert.equal(ids(question)[0], 'small-practices', `${question} -> ${ids(question).join(',')}`);
 });
 
+// AGENT-GENERATED — ORACLE REVIEW NEEDED (round f3: the reply cited the neighbouring entry instead of the one holding the target fact).
+test('round f3: lost-leads and intervention review-date questions rank their own entry first', () => {
+  for (const [question, id] of [
+    ['We lose a ton of leads between the first phone call and admission. what does elixir do about that', 'addiction-treatment'],
+    ['Can each intervention on the plan have an owner and a review date?', 'care-coordination'],
+  ]) assert.equal(ids(question)[0], id, `${question} -> ${ids(question).join(',')}`);
+});
+
 test('keywords also match their plural form', () => {
   const entries = [{ id: 'auth-entry', title: 'Entry', url: 'https://example.test/', content: 'EHR.', sourceFile: 'x', keywords: ['auth'], status: 'approved', owner: 'o', reviewedAt: '2026-11-30' }];
   assert.deepEqual(retrieveKnowledge([{ role: 'user', content: 'how many auths' }], entries).map((item) => item.id), ['auth-entry']);
