@@ -1766,3 +1766,14 @@ test('round f4: the "Elixir offers" repair fires only on a bare noun list', asyn
   assert.doesNotMatch(await run('The EHR keeps scheduling in one chart. Elixir’s no-show prediction deliberately excludes protected traits.'), /Elixir offers/);
   assert.doesNotMatch(await run('The EHR keeps scheduling in one chart. Elixir’s value-based care tools track care gaps.'), /Elixir offers/);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED. Round f4: an article-and-noun fragment is dropped, and a reply that
+// already says compatibility with "your specific system" is confirmed gets no second confirm line.
+test('round f4: no "The part." fragment and no doubled current-system confirm line', async () => {
+  const run = async (answer, content, cite = 'ehr') => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer, citationIds: [cite], qualification: {}, nextField: null, intent: 'explore' }) } }] })) })({ messages: [{ role: 'user', content }], qualification: {} })).body.answer;
+  const a = await run('The part. For the caregiver side, the mobile app keeps offline check-in on the device.', 'Tell me about the EHR for our caregivers.');
+  assert.doesNotMatch(a, /The part\./);
+  assert.match(a, /^For the caregiver side/);
+  const b = await run('Elixir care management connects to existing EHRs through FHIR APIs, and compatibility with your specific system is confirmed with the Elixir team.', 'We use Epic today. Does the EHR connect to it?');
+  assert.equal((b.match(/confirmed with the Elixir team/g) ?? []).length, 1, b);
+});

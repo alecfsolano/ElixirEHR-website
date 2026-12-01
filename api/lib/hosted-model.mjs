@@ -344,6 +344,8 @@ const SLIP_FIXES = [
   [/\bsend (the|each|a) patient in\b/gi, 'reach $1 patient in'],
   [/\s*\n+\s*[.,;:]+(?=\s|$)/g, ''],
   [/(^|[.!?]["”’)]*\s+)([^,.!?]*\bcan [a-z]+), and ([a-z]+)\b/g, '$1$2 and $3'],
+  // A sentence cut down to an article and one noun ("The part.") says nothing: drop it.
+  [/(^|[.!?]["”’)]*\s+)(?:The|A|An|This|That) [a-z]+\.(?:\s+|$)/g, '$1'],
   // The chat cannot receive files: what to send becomes what to bring to the discovery call.
   [/(^|[.!?]["”’)]*\s+)(?:Send|Upload|Attach|Email|Share)(?: (?:me|us|it|them))? (your [^.!?]+?)(?: (?:here|in this chat|to me|to us))?\./g, '$1Bring details of $2 to the discovery call.'],
   // Elixir does not confirm things "with the team": the team confirms them; invented process tails go.
@@ -814,7 +816,7 @@ function finishReply(reply, request, { recentCall, firstFunnelTurn }) {
     const system = reply.qualification.currentSystem;
     const named = system && isProductName(system);
     const confirmsSystem = (name) => sentencesOf(body).some((sentence) => /\bconfirm/i.test(sentence) && name.toLowerCase().split(/\s+/).every((word) => sentence.toLowerCase().includes(word)));
-    if (system && !request.qualification.currentSystem && latest.toLowerCase().includes(system.toLowerCase()) && !(named && confirmsSystem(system)) && !/\bown Kipu\b/i.test(body) && !/\bcurrent (?:systems?|EHRs?)\b[^.!?]*\bconfirm|\bconfirm\w*[^.!?]*\bcurrent (?:systems?|EHRs?)\b/i.test(body)) extra.push(`How Elixir works with ${named ? system : 'your current system'} is confirmed with the Elixir team.`);
+    if (system && !request.qualification.currentSystem && latest.toLowerCase().includes(system.toLowerCase()) && !(named && confirmsSystem(system)) && !/\bown Kipu\b/i.test(body) && !/\b(?:current|your|specific|existing) (?:systems?|EHRs?)\b[^.!?]*\bconfirm|\bconfirm\w*[^.!?]*\b(?:current|your|specific|existing) (?:systems?|EHRs?)\b/i.test(body)) extra.push(`How Elixir works with ${named ? system : 'your current system'} is confirmed with the Elixir team.`);
     if (extra.length && body.includes(NOTHING_NEW)) body = body.replace(NOTHING_NEW, '').replace(/\s{2,}/g, ' ').trim();
     // A migration question that asks nothing about timing gets no go-live timing.
     if (migrationAsked && !TIME_WORD.test(latest)) body = dropSentences(body, (sentence) => /\b6 (?:to|–|-) ?10 weeks\b|\bgo-?live\b/i.test(sentence));
