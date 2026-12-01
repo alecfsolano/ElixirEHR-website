@@ -37,7 +37,10 @@ const sessionTurn = (t) => t.page.evaluate((key) => {
 const HUMAN_CHECK_HEADING = 'Quick check before Fitz replies';
 const BH = '/behavioral-health-ehr/';
 // The production model settings (real models): Azure OpenAI first, then the two Groq models.
-const PROD_ENV = { ...PROVIDER_ENV.azure, ASSISTANT_PROVIDER: 'azure', GROQ_API_KEY: PROVIDER_ENV.groq.GROQ_API_KEY, GROQ_MODEL: PROVIDER_ENV.groq.GROQ_MODEL, GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' };
+// Production is Azure OpenAI only (owner order 2026-12-01: Groq removed as a fallback).
+const GROQ_CASES = process.env.E2E_GROQ === '1';
+export const retiredGroq = [];
+const PROD_ENV = { ...PROVIDER_ENV.azure, ASSISTANT_PROVIDER: 'azure' };
 const AZURE_MODEL = PROVIDER_ENV.azure.AZURE_OPENAI_DEPLOYMENT;
 /** Everything Fitz showed in this turn: its messages and any error, never the visitor's own text. */
 const fitzText = (shown) => [...shown.messages.filter((message) => message.speaker === 'Fitz').map((message) => message.text), shown.error].join('\n');
@@ -103,12 +106,12 @@ const OUTCOMES = {
   'network-then-good': { make: (c) => (c.attempt === 1 ? o.network() : null), expect: 'answer', recovered: 'network' },
   'key-rejected-401': { make: () => o.http(401, { error: { message: 'Invalid API Key', code: 'invalid_api_key' } }), expect: 'error', allowStatuses: [503] },
   'model-header-primary': { make: () => null, expect: 'answer', pending: 'b', check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'primary', 'X-Assistant-Model: primary on a primary-model reply'); } },
-  // Production shape: Azure OpenAI primary, then the Groq models.
+  // Production shape: Azure OpenAI only; when it cannot answer, the visitor gets the honest error and no other model is tried.
   'prod-azure-primary-answers': { make: () => null, env: PROD_ENV, expect: 'answer', check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'primary', 'Azure answers as the primary'); } },
-  'prod-azure-limited-groq-answers': { groq: true, make: (c) => (c.model === AZURE_MODEL ? o.http(429, { error: { code: '429', message: 'Rate limit' } }, { 'retry-after': '30' }) : null), env: PROD_ENV, expect: 'answer', allowStatuses: [429], check: async (t, shown, at) => { t.assert.match(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'] ?? '', /^fallback-\d+$/, 'Groq answers when Azure is rate-limited (whichever Groq model has capacity)'); } },
-  'prod-azure-key-rejected-groq-answers': { groq: true, make: (c) => (c.model === AZURE_MODEL ? o.http(401, { error: { code: '401', message: 'Access denied' } }) : null), env: PROD_ENV, expect: 'answer', recovered: 'config' },
+  'prod-azure-limited-is-honest': { make: (c) => (c.model === AZURE_MODEL ? o.http(429, { error: { code: '429', message: 'Rate limit' } }, { 'retry-after': '30' }) : null), env: PROD_ENV, expect: 'error', allowStatuses: [429], noAutoRetry: true, check: async (t) => { t.assert.ok(t.modelLog.length > 0 && t.modelLog.every((m) => m.model === AZURE_MODEL), 'only the Azure deployment is called (no other provider)'); } },
+  'prod-azure-key-rejected-is-honest': { make: (c) => (c.model === AZURE_MODEL ? o.http(401, { error: { code: '401', message: 'Access denied' } }) : null), env: PROD_ENV, expect: 'error', allowStatuses: [503], check: async (t) => { t.assert.ok(t.modelLog.length > 0 && t.modelLog.every((m) => m.model === AZURE_MODEL), 'only the Azure deployment is called (no other provider)'); } },
   'prod-every-model-limited': { make: () => o.http(429, { error: { message: 'Rate limit reached', code: 'rate_limit_exceeded' } }, { 'retry-after': '30' }), env: PROD_ENV, expect: 'error', allowStatuses: [429], noAutoRetry: true },
-  'primary-limited-fallback-answers': { make: (c) => (c.model === 'openai/gpt-oss-20b' ? o.http(429, { error: { message: 'Rate limit reached', code: 'rate_limit_exceeded' } }, { 'retry-after': '30' }) : null), env: { GROQ_FALLBACK_MODEL: 'openai/gpt-oss-120b', GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' }, expect: 'answer', pending: 'b', allowStatuses: [429], check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'fallback-1', 'X-Assistant-Model: fallback-1 when the fallback model answered'); } },
+  'primary-limited-fallback-answers': { groqMode: true, make: (c) => (c.model === 'openai/gpt-oss-20b' ? o.http(429, { error: { message: 'Rate limit reached', code: 'rate_limit_exceeded' } }, { 'retry-after': '30' }) : null), env: { GROQ_FALLBACK_MODEL: 'openai/gpt-oss-120b', GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' }, expect: 'answer', pending: 'b', allowStatuses: [429], check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'fallback-1', 'X-Assistant-Model: fallback-1 when the fallback model answered'); } },
 };
 
 // Real Groq's free tier allows about 8,000 tokens a minute and one Fitz turn uses most of that, so cases that
@@ -129,7 +132,7 @@ function groqTurn(t) {
 
 function outcomeCase(name, spec, at) {
   return {
-    id: `outcome/${name}/at-msg-${at}`, group: 'server-model-outcomes', pending: spec.pending, env: spec.env,
+    id: `outcome/${name}/at-msg-${at}`, group: 'server-model-outcomes', pending: spec.pending, env: spec.env, groqMode: spec.groqMode,
     allowStatuses: spec.allowStatuses, timeout: spec.timeout ?? (spec.groq ? 420000 : 45000),
     script: (c) => (c.req === at ? spec.make(c, at) : null),
     async run(t) {
@@ -171,7 +174,9 @@ function outcomeCase(name, spec, at) {
 // ---------------------------------------------------------------------------------------------
 export function makeCases({ root, distDir }) {
   const cases = [];
-  const add = (def) => cases.push(def);
+  // Groq-mode cases cover a provider production no longer uses (removed 2026-12-01); they stay in the matrix but run
+  // only with E2E_GROQ=1 (and a GROQ_API_KEY). The run prints how many were left out.
+  const add = (def) => { if (!GROQ_CASES && (def.provider === 'groq' || def.groqMode)) { retiredGroq.push(def.id); return; } cases.push(def); };
 
   // 1. Entry: every route x viewport.
   for (const route of entryRoutes(root, distDir)) {

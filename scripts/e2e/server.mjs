@@ -21,7 +21,7 @@ const TYPES = {
 };
 
 // The real models. Azure goes through the spend proxy (scripts/spend-meter.mjs: $10 stop, $15 kill switch);
-// the run's environment carries FITZ_SPEND_PROXY, FITZ_SPEND_TOKEN and GROQ_API_KEY (never written or printed).
+// the run's environment carries FITZ_SPEND_PROXY and FITZ_SPEND_TOKEN, plus GROQ_API_KEY only for the retired Groq cases (E2E_GROQ=1); never written or printed.
 const real = (name) => String(process.env[name] ?? '').trim();
 export const PROVIDER_ENV = {
   groq: { ASSISTANT_ENABLED: 'true', ASSISTANT_PROVIDER: 'groq', GROQ_API_KEY: real('GROQ_API_KEY'), GROQ_MODEL: 'openai/gpt-oss-20b' },
@@ -29,7 +29,7 @@ export const PROVIDER_ENV = {
 };
 /** The env names a real-model run needs, missing ones listed so the run can refuse before it starts. */
 export function missingModelSettings() {
-  return ['FITZ_SPEND_PROXY', 'FITZ_SPEND_TOKEN', 'GROQ_API_KEY'].filter((name) => !real(name));
+  return ['FITZ_SPEND_PROXY', 'FITZ_SPEND_TOKEN', ...(process.env.E2E_GROQ === '1' ? ['GROQ_API_KEY'] : [])].filter((name) => !real(name));
 }
 
 const REPORTED_HEADERS = /^(retry-after|x-assistant-.*)$/i;

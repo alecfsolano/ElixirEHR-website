@@ -22,7 +22,7 @@ import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { makeCases } from './cases.mjs';
+import { makeCases, retiredGroq } from './cases.mjs';
 import { runCase } from './harness.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -89,6 +89,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE_PATH ? pathToFil
 const chrome = process.env.CHROME_EXECUTABLE ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const browser = await chromium.launch({ headless: true, ...(existsSync(chrome) ? { executablePath: chrome } : {}) });
 console.log(`${cases.length} cases x ${runs} runs, ${concurrency} at a time.`);
+if (retiredGroq.length) console.log(`left out: ${retiredGroq.length} Groq-mode cases (Groq removed from production 2026-12-01; E2E_GROQ=1 runs them): ${retiredGroq.join(", ")}`);
 
 const byCase = new Map(cases.map((def) => [def.id, []]));
 const started = Date.now();
