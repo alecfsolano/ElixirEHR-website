@@ -1757,3 +1757,12 @@ test('round f3 replay: re-finishing every f3 answer never adds a verbless senten
   // The BAA list cut and the lower-case Granite start that f3 shipped are repaired on replay.
   assert.ok(repaired >= 2, `repaired ${repaired}`);
 });
+
+// AGENT-GENERATED — ORACLE REVIEW NEEDED. Round f4: the verbless-sentence repair never touches a sentence that has
+// a verb FINITE_VERB does not list (it produced "Elixir offers no-show prediction deliberately excludes…").
+test('round f4: the "Elixir offers" repair fires only on a bare noun list', async () => {
+  const run = async (answer) => (await createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer, citationIds: ['ehr'], qualification: {}, nextField: null, intent: 'explore' }) } }] })) })({ messages: [{ role: 'user', content: 'Tell me about the EHR scheduling and census tools.' }], qualification: {} })).body.answer;
+  assert.match(await run('The EHR keeps scheduling in one chart. Elixir’s inquiry pipeline and real-time census.'), /Elixir offers inquiry pipeline and real-time census\./);
+  assert.doesNotMatch(await run('The EHR keeps scheduling in one chart. Elixir’s no-show prediction deliberately excludes protected traits.'), /Elixir offers/);
+  assert.doesNotMatch(await run('The EHR keeps scheduling in one chart. Elixir’s value-based care tools track care gaps.'), /Elixir offers/);
+});

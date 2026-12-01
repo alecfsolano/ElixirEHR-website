@@ -334,6 +334,10 @@ function withoutSourceTalk(body) {
 }
 // A finite verb, for telling a sentence from a bare noun phrase.
 const FINITE_VERB = /\b(?:is|are|was|were|has|have|had|can|could|will|would|may|might|must|should|does|do|did|gets?|lets?|keeps?|ties|links|connects|supports|tracks|handles|runs|routes|shows|gives|offers|includes|covers|brings|makes|helps?|moves|sends|flags|stores|works|uses|manages|records|captures|holds|puts|turns|stays?|checks|scores|drafts|reads|writes|builds|creates|adds|lists|matches|syncs|posts|reaches)\b/i;
+// Words that could be the verb of a sentence FINITE_VERB does not list: an adverb, or a common verb in its base,
+// -s, -es or -ed form ("deliberately excludes", "care tools track"). The verbless rewrite fires only without them,
+// so it repairs a bare noun list and never a sentence that already has a verb.
+const MAYBE_VERB = /\b(?:\w+ly|(?:track|show|keep|let|help|run|send|flag|link|tie|support|handle|cover|include|exclude|offer|give|bring|connect|store|hold|use|list|match|sync|post|reach|record|capture|check|score|draft|read|write|build|create|add|manage|route|move|work|stay|turn|put|make|pull|push|alert|notify|automate|generate|submit|verify|confirm|monitor|measure|map|mark|log|apply|assign|prevent|reduce|replace|require|allow|enable|provide|surface|catch|cut|lower|raise|save|start|stop|follow|lead|feed|fill|file|bill|post|pay|share|sign|schedule|remind|predict|recommend|review|approve|rank|sort|filter|search|find|group|split|join|merge|separate|protect|encrypt|limit|block|close|open)(?:s|es|ed|d)?)\b/i;
 // Small slips with one plain fix: doubled words, a wrong object, comma splices in two-verb lists, impossible requests.
 const SLIP_FIXES = [
   [/\b(?:Pricing|The price|Price) is priced\b/g, 'Elixir is priced'],
@@ -350,7 +354,7 @@ const SLIP_FIXES = [
   [/(^|[.!?]["”’)]*\s+)Elixir Contact Center has a bi-directional sync with (KIPU|Kipu)( EHR)?\b(?![^.!?]*\bone customer\b)/g, '$1For one customer, Granite Recovery, Elixir Contact Center has a bi-directional sync with $2$3'],
   [/\bis a published example\b/gi, 'is one customer'],
   // A sentence left as a bare noun phrase ("For a 48-bed program, Elixir’s inquiry pipeline and real-time census.") gets its verb back.
-  [/(^|[.!?]["”’)]*\s+)((?:For [^,.!?]+,\s+)?)Elixir['’]s ((?:[\w-]+(?:,? (?:and )?|\s+)){1,8}?[\w-]+)\./g, (match, lead, opener, things) => (FINITE_VERB.test(things) ? match : `${lead}${opener}Elixir offers ${things}.`)],
+  [/(^|[.!?]["”’)]*\s+)((?:For [^,.!?]+,\s+)?)Elixir['’]s ((?:[\w-]+(?:,? (?:and )?|\s+)){1,8}?[\w-]+)\./g, (match, lead, opener, things) => (FINITE_VERB.test(things) || MAYBE_VERB.test(things) ? match : `${lead}${opener}Elixir offers ${things}.`)],
   // A reworded Part 2 privacy-reviewer line becomes the fixed one ("the privacy reviewer should confirm…" is the visitor's reviewer).
   [/(^|[.!?]["”’)]*\s+)(?!Applicable Part 2 requirements should be confirmed with your privacy reviewer\.)[^.!?]*\b(?:the|a|an|their) privacy reviewer\b[^.!?]*\bPart 2\b[^.!?]*[.!?]|(^|[.!?]["”’)]*\s+)(?!Applicable Part 2)[^.!?]*\bPart 2\b[^.!?]*\b(?:the|a|an|their) privacy reviewer\b[^.!?]*[.!?]/g, (match, lead = '', lead2 = '') => `${lead || lead2}Applicable Part 2 requirements should be confirmed with your privacy reviewer.`],
   // A list of three or more after "with", "including" or "such as" that lost its "and".
