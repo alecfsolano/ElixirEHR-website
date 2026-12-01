@@ -37,7 +37,7 @@ const sessionTurn = (t) => t.page.evaluate((key) => {
 const HUMAN_CHECK_HEADING = 'Quick check before Fitz replies';
 const BH = '/behavioral-health-ehr/';
 // The production model settings (real models): Azure OpenAI first, then the two Groq models.
-const PROD_ENV = { ...PROVIDER_ENV.azure, ASSISTANT_PROVIDER: 'azure', GROQ_API_KEY: PROVIDER_ENV.groq.GROQ_API_KEY, GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' };
+const PROD_ENV = { ...PROVIDER_ENV.azure, ASSISTANT_PROVIDER: 'azure', GROQ_API_KEY: PROVIDER_ENV.groq.GROQ_API_KEY, GROQ_MODEL: PROVIDER_ENV.groq.GROQ_MODEL, GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' };
 const AZURE_MODEL = PROVIDER_ENV.azure.AZURE_OPENAI_DEPLOYMENT;
 /** Everything Fitz showed in this turn: its messages and any error, never the visitor's own text. */
 const fitzText = (shown) => [...shown.messages.filter((message) => message.speaker === 'Fitz').map((message) => message.text), shown.error].join('\n');
@@ -105,23 +105,42 @@ const OUTCOMES = {
   'model-header-primary': { make: () => null, expect: 'answer', pending: 'b', check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'primary', 'X-Assistant-Model: primary on a primary-model reply'); } },
   // Production shape: Azure OpenAI primary, then the Groq models.
   'prod-azure-primary-answers': { make: () => null, env: PROD_ENV, expect: 'answer', check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'primary', 'Azure answers as the primary'); } },
-  'prod-azure-limited-groq-answers': { make: (c) => (c.model === AZURE_MODEL ? o.http(429, { error: { code: '429', message: 'Rate limit' } }, { 'retry-after': '30' }) : null), env: PROD_ENV, expect: 'answer', allowStatuses: [429], check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'fallback-1', 'Groq answers when Azure is rate-limited'); } },
-  'prod-azure-key-rejected-groq-answers': { make: (c) => (c.model === AZURE_MODEL ? o.http(401, { error: { code: '401', message: 'Access denied' } }) : null), env: PROD_ENV, expect: 'answer', recovered: 'config' },
+  'prod-azure-limited-groq-answers': { groq: true, make: (c) => (c.model === AZURE_MODEL ? o.http(429, { error: { code: '429', message: 'Rate limit' } }, { 'retry-after': '30' }) : null), env: PROD_ENV, expect: 'answer', allowStatuses: [429], check: async (t, shown, at) => { t.assert.match(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'] ?? '', /^fallback-\d+$/, 'Groq answers when Azure is rate-limited (whichever Groq model has capacity)'); } },
+  'prod-azure-key-rejected-groq-answers': { groq: true, make: (c) => (c.model === AZURE_MODEL ? o.http(401, { error: { code: '401', message: 'Access denied' } }) : null), env: PROD_ENV, expect: 'answer', recovered: 'config' },
   'prod-every-model-limited': { make: () => o.http(429, { error: { message: 'Rate limit reached', code: 'rate_limit_exceeded' } }, { 'retry-after': '30' }), env: PROD_ENV, expect: 'error', allowStatuses: [429], noAutoRetry: true },
   'primary-limited-fallback-answers': { make: (c) => (c.model === 'openai/gpt-oss-20b' ? o.http(429, { error: { message: 'Rate limit reached', code: 'rate_limit_exceeded' } }, { 'retry-after': '30' }) : null), env: { GROQ_FALLBACK_MODEL: 'openai/gpt-oss-120b', GROQ_FALLBACK_MODELS: 'openai/gpt-oss-120b' }, expect: 'answer', pending: 'b', allowStatuses: [429], check: async (t, shown, at) => { t.assert.equal(t.apiLog[at - 1]?.headers?.['X-Assistant-Model'], 'fallback-1', 'X-Assistant-Model: fallback-1 when the fallback model answered'); } },
 };
 
+// Real Groq's free tier allows about 8,000 tokens a minute and one Fitz turn uses most of that, so cases that
+// need Groq to answer take turns: one at a time, at least a minute apart (Groq's per-minute window), so each one
+// meets the backup with its normal allowance. The burst case (caps/groq-burst-is-honest) tests the limit itself.
+const GROQ_WINDOW_MS = 61000;
+let groqQueue = Promise.resolve();
+let groqLastTurn = 0;
+function groqTurn(t) {
+  const turn = groqQueue.then(async () => {
+    const wait = groqLastTurn + GROQ_WINDOW_MS - Date.now();
+    if (wait > 0) await t.sleep(wait);
+  });
+  let release;
+  groqQueue = turn.then(() => new Promise((resolve) => { release = () => { groqLastTurn = Date.now(); resolve(); }; }));
+  return turn.then(() => release);
+}
+
 function outcomeCase(name, spec, at) {
   return {
     id: `outcome/${name}/at-msg-${at}`, group: 'server-model-outcomes', pending: spec.pending, env: spec.env,
-    allowStatuses: spec.allowStatuses, timeout: spec.timeout ?? 45000,
+    allowStatuses: spec.allowStatuses, timeout: spec.timeout ?? (spec.groq ? 420000 : 45000),
     script: (c) => (c.req === at ? spec.make(c, at) : null),
     async run(t) {
       await t.goto(BH);
       await t.open();
       for (let n = 1; n < at; n++) await t.assertAnswerOrNextStep(await t.send(`Question ${n} about behavioral health billing`));
+      const releaseGroq = spec.groq ? await groqTurn(t) : null;
       const sentAt = Date.now();
-      const shown = await t.send('How does Elixir handle claims and billing?', { timeout: spec.settleTimeout ?? 30000 });
+      let shown;
+      try { shown = await t.send('How does Elixir handle claims and billing?', { timeout: spec.settleTimeout ?? 30000 }); }
+      finally { releaseGroq?.(); }
       await t.assertAnswerOrNextStep(shown);
       if (spec.expect === 'answer') {
         t.assert.equal(shown.error, '', `expected an answer, the visitor saw an error: ${shown.error}`);
@@ -566,10 +585,13 @@ export function makeCases({ root, distDir }) {
   } });
   add({ id: 'conv/close-while-pending', group: 'conversation', script: (c) => (c.req === 1 ? o.delay(1500) : null), async run(t) {
     await t.goto(BH); await t.open();
+    // The real model's reply time varies, so wait for the reply itself (not a fixed time) while the panel is closed.
+    const replied = t.page.waitForResponse((response) => response.url().endsWith('/api/chat'), { timeout: 60000 });
     await t.send('A question', { settle: false });
     await t.page.keyboard.press('Escape');
     await t.dialog().waitFor({ state: 'hidden' });
-    await t.sleep(2200);
+    await replied;
+    await t.sleep(300);
     await t.open();
     const shown = await t.shown();
     t.assert.equal(shown.last.speaker, 'Fitz', 'the reply that arrived while closed is shown');
