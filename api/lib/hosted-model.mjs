@@ -885,6 +885,14 @@ function finishReply(reply, request, { recentCall, firstFunnelTurn }) {
   return { ...reply, answer: [body, closing].filter(Boolean).join('\n\n'), nextField };
 }
 
+/**
+ * Turns line breaks the model wrote as escape text (a backslash followed by n, r or t) into real ones, so a
+ * visitor never sees a literal backslash-n; more than one blank line becomes one.
+ */
+export function unescapeLineBreaks(answer) {
+  return answer.replace(/\\r\\n|\\n|\\r/g, '\n').replace(/\\t/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
+}
+
 /** Moves a closing question that shares a line with the answer onto its own line, after a blank line. */
 export function questionOnOwnLine(answer) {
   const match = answer.match(/^([\s\S]*[.!])\s+([^.!?\n]*\?)$/);
@@ -1045,7 +1053,7 @@ export function createHostedModel({ env, fetchImpl = fetch }) {
         }
         // Every answer, structured or plain, is screened the same way before a visitor sees it.
         if (value && typeof value.answer === 'string') {
-          value = { ...value, answer: value.answer.replaceAll('**', '').trim() };
+          value = { ...value, answer: unescapeLineBreaks(value.answer).replaceAll('**', '').trim() };
           const problem = answerProblem(value.answer);
           if (problem) throw new ModelAttemptError(problem, { format: true });
         }

@@ -1777,3 +1777,15 @@ test('round f4: no "The part." fragment and no doubled current-system confirm li
   const b = await run('Elixir care management connects to existing EHRs through FHIR APIs, and compatibility with your specific system is confirmed with the Elixir team.', 'We use Epic today. Does the EHR connect to it?');
   assert.equal((b.match(/confirmed with the Elixir team/g) ?? []).length, 1, b);
 });
+
+test('line breaks the model writes as escape text (backslash-n) never reach the visitor', async () => {
+  const sentence = 'Elixir is designed with an EVV connector framework for payer and state requirements.';
+  for (const raw of [`${sentence}\\n\\n`, `${sentence}\\n\\nWhich state are you in?`, `${sentence}\\r\\nWhich state are you in?`, 'Elixir supports EVV.\\nIt connects to state aggregators.\\n\\n\\n']) {
+    const handler = createChatHandler({ humanCheck: ALLOW_ALL, env, knowledge, fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: raw, citationIds: [], qualification: {}, nextField: null, intent: 'explore' }) } }] })) });
+    const result = await handler(body);
+    assert.equal(result.status, 200, raw);
+    assert.ok(!result.body.answer.includes('\\'), `${raw} -> ${result.body.answer}`);
+    assert.ok(!/\n{3,}/.test(result.body.answer), raw);
+    assert.equal(result.body.answer, result.body.answer.trim(), raw);
+  }
+});
