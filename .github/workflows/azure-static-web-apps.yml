@@ -1,0 +1,72 @@
+# Production deployment of www.elixirehr.com to the Azure Static Web App "elixir-website-preview"
+# (production environment), with the Ask Fitz assistant API.
+# - Pull requests into main: lint, test and a production build only (no deploy), so a reviewer can
+#   check the change before it is merged.
+# - Push to main (a merged pull request) or a manual run from the Actions tab: the same checks, then
+#   deploy the site and the assistant API together. Fitz's server settings (keys, limits) stay in the
+#   Azure app settings and are never in this repository.
+# The deployment token is read only from the repository secret AZURE_STATIC_WEB_APPS_API_TOKEN.
+name: Deploy to Azure Static Web Apps
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-static-web-apps-${{ github.event_name == 'pull_request' && github.head_ref || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    name: Lint, test, build and deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Production build (Ask Fitz on)
+        env:
+          VITE_SITE_URL: https://www.elixirehr.com
+          VITE_ELIXIR_ASSISTANT_MODE: hosted
+        run: npm run build
+
+      - name: Add the production routing config and the assistant API
+        run: |
+          cp deploy/staticwebapp.config.json dist/staticwebapp.config.json
+          node scripts/prepare-assistant-api.mjs api work/prod-api
+          test -f dist/index.html
+          test -f work/prod-api/chat/index.cjs
+          grep -q 'Ask Fitz' dist/assets/*.js
+
+      - name: Deploy site and assistant API to production
+        if: github.event_name != 'pull_request'
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN }}
+          action: upload
+          app_location: dist
+          api_location: work/prod-api
+          output_location: ''
+          skip_app_build: true
+          skip_api_build: true

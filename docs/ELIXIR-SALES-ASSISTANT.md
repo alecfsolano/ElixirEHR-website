@@ -210,6 +210,10 @@ To permit real submission, all of these must hold: hosted mode, non-private-prev
 
 There is no live calendar integration in this increment. A preferred demo time is a request, never a reservation. The team must supply its booking provider, owner/calendar and confirmation rules before adding actual meeting creation. Raw chats are not sent to Salesforce; the visitor-approved summary is the handoff.
 
+## Production deploys from GitHub (2026-12-04)
+
+`.github/workflows/azure-static-web-apps.yml` makes `main` the one source of production. A pull request into `main` runs lint, `npm test` and the production build (Ask Fitz on) without deploying, so it can be reviewed first. A push to `main` (a merged pull request) or a manual run deploys the site **and** the assistant API to the production environment. `deploy/staticwebapp.config.json` is the production routing config (the 157 old-site redirects, `apiRuntime` node:22, `/api/*` outside the SPA fallback); edit redirects there. The workflow needs the repository secret `AZURE_STATIC_WEB_APPS_API_TOKEN` (the deployment token of `elixir-website-preview`). Why: on 2026-12-01 a production deploy built from `main` without the assistant replaced the Fitz build, and Fitz was off until 2026-12-04. Never deploy production from a build that leaves out `VITE_ELIXIR_ASSISTANT_MODE=hosted` or the API.
+
 ## Deploying later
 
 ### Existing public team preview
